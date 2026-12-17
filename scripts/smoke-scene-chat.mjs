@@ -32,7 +32,10 @@ try{
  await page.getByRole('button',{name:'Draft scene with AI',exact:true}).click();
  await page.getByText('Draft this scene from its approved plan and story context.',{exact:false}).first().waitFor();
  await page.locator('.pass').waitFor();
+ await page.getByRole('button',{name:'Context and tools',exact:true}).click();
+ await page.locator('.composer-tools .context-used > summary').click();
  await page.getByText('Context sent to AI · test-writer',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Close context and tools',exact:true}).click();
  await page.getByRole('button',{name:'Prepare scene draft',exact:true}).waitFor();
  assert.equal((await api(`elements/${scene.scene_id}`)).prose.text,'');
  await page.getByLabel('Message to co-writer').fill('Make the ending quieter. Return the complete revised prose only.');await page.getByRole('button',{name:'Send',exact:true}).click();

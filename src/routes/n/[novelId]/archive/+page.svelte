@@ -19,7 +19,7 @@
    novel=novels.find((n:any)=>n.id===id);chats=all.filter((c:any)=>c.archived_at!=null);selected=detail?.chat;messages=detail?.messages||[];
   }catch(e:any){if(version===requestVersion)error=e.message;}finally{if(version===requestVersion)loading=false;}
  }
- onMount(()=>{mounted=true;const theme=localStorage.getItem('novel-theme');if(theme)document.documentElement.dataset.theme=theme;});
+ onMount(()=>{mounted=true;});
 </script>
 
 <svelte:head><title>Chat archive · {novel?.title||'Reefnote'}</title></svelte:head>

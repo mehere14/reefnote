@@ -1,9 +1,28 @@
 <script lang="ts">
+ import Appearance from '$lib/components/Appearance.svelte';
+ import ExpandableEditor from '$lib/components/ExpandableEditor.svelte';
  import {onMount} from 'svelte';
  import {page} from '$app/stores';
  import StyleLibrary from '$lib/components/StyleLibrary.svelte';
  import {api} from '$lib/api';
- let settings:any={},models:any[]=[],requestLog:any[]=[];
+ type RequestLogEntry = {
+  id: string;
+  started_at: number;
+  provider: string;
+  model: string;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  input_cost_usd: number | null;
+  output_cost_usd: number | null;
+  latency_ms: number;
+  status: string;
+ };
+ let settings:any={},models:any[]=[],requestLog:RequestLogEntry[]=[];
+ const usd = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD', maximumFractionDigits:6});
+ function displayCost(cost: number | null) {
+  return cost == null ? '—' : cost > 0 && cost < 0.000001 ? '<$0.000001' : usd.format(cost);
+ }
+ let inlineOptions=3,inlineBreak=true,inlineModel='main';
  let provider='anthropic',apiKey='',baseUrl='',modelWrite='',modelStruct='',budget=32000,styleBudget=2000,tempWrite=.9,tempStruct=0,testStatus='';
  let prompts:Array<{id:string;defaultValue:string;value:string;modified:boolean}>=[],selectedPrompt='preamble',promptDraft='',promptBusy=false;
  $: currentPrompt=prompts.find(p=>p.id===selectedPrompt);
@@ -16,11 +35,11 @@
  $: requestedReturn=$page.url.searchParams.get('returnTo')||'/';
  $: returnTo=/^\/n\/[^?#]+(?:\?[^#]*)?$/.test(requestedReturn)?requestedReturn:'/';
  async function safely(fn:()=>Promise<any>){error='';notice='';try{return await fn();}catch(e:any){error=e.message;}}
- onMount(()=>{const theme=localStorage.getItem('novel-theme');if(theme)document.documentElement.dataset.theme=theme;void load();});
- async function load(){await safely(async()=>{settings=await api('/settings');provider=settings.provider||'anthropic';baseUrl=settings.baseUrl||'';modelWrite=settings.modelWrite||'';modelStruct=settings.modelStruct||'';budget=settings.budget||32000;styleBudget=settings.styleBudget||2000;tempWrite=settings.temps?.write??.9;tempStruct=settings.temps?.struct??0;await Promise.all([loadModels(),loadRequestLog(),loadPrompts()]);});loading=false;}
+ onMount(()=>{void load();});
+ async function load(){await safely(async()=>{settings=await api('/settings');provider=settings.provider||'anthropic';baseUrl=settings.baseUrl||'';modelWrite=settings.modelWrite||'';modelStruct=settings.modelStruct||'';budget=settings.budget||32000;styleBudget=settings.styleBudget||2000;inlineOptions=settings.inlineOptions??3;inlineBreak=settings.inlineBreak??true;inlineModel=settings.inlineModel??'main';tempWrite=settings.temps?.write??.9;tempStruct=settings.temps?.struct??0;await Promise.all([loadModels(),loadRequestLog(),loadPrompts()]);});loading=false;}
  async function loadRequestLog(){await safely(async()=>{requestLog=await api('/settings/requests');});}
  async function loadModels(){try{const value=await api(`/settings/models?provider=${provider}&baseUrl=${encodeURIComponent(baseUrl)}`);models=Array.isArray(value)?value:value.models||[];}catch{models=[];}}
- const settingsBody=()=>({provider,...(apiKey?{apiKey}:{}),...(baseUrl?{baseUrl}:{}),modelWrite,modelStruct,budget:Number(budget),styleBudget:Number(styleBudget),temps:{write:Number(tempWrite),struct:Number(tempStruct)}});
+ const settingsBody=()=>({provider,...(apiKey?{apiKey}:{}),...(baseUrl?{baseUrl}:{}),modelWrite,modelStruct,budget:Number(budget),styleBudget:Number(styleBudget),inlineOptions,inlineBreak,inlineModel,temps:{write:Number(tempWrite),struct:Number(tempStruct)}});
  async function saveSettings(){busy=true;await safely(async()=>{settings=await api('/settings','PUT',settingsBody());apiKey='';notice='Settings saved';});busy=false;}
  async function testConnection(){busy=true;testStatus='Testing…';try{const result=await api('/settings/test','POST',settingsBody());testStatus=result.ok?'Connected. Both models respond.':result.write?.msg||result.struct?.msg||result.error||'Connection failed';}catch(e:any){testStatus=e.message;}finally{await loadRequestLog();busy=false;}}
 </script>
@@ -28,7 +47,35 @@
 <main class="settings-page"><div class="settings-content"><a class="settings-back" href={returnTo}>← Back to Reefnote</a>
 {#if error}<p role="alert" class="settings-message danger">{error}</p>{/if}
 {#if notice}<p role="status" class="settings-message">{notice}</p>{/if}
-{#if loading}<p role="status">Loading settings…</p>{:else}<section class="settings-panel dlg"><h1>Settings</h1><p class="lead">Bring your own co-writer.</p><label for="provider">Provider</label><select id="provider" bind:value={provider} on:change={loadModels}>{#each [['anthropic','Anthropic'],['openai','OpenAI'],['google','Google Gemini'],['openrouter','OpenRouter'],['ollama','Ollama (local)'],['openai_compatible','OpenAI-compatible']] as [value,label]}<option {value}>{label}</option>{/each}</select>{#if provider!=='ollama'}<label for="key">API key {settings.hasKey?'(saved; leave blank to keep)':''}</label><input id="key" type="password" autocomplete="new-password" bind:value={apiKey}/>{:else}<p class="help">No key needed for a local Ollama server.</p>{/if}{#if ['ollama','openai_compatible','openrouter'].includes(provider)}<label for="baseurl">Base URL</label><input id="baseurl" bind:value={baseUrl} placeholder={provider==='ollama'?'http://localhost:11434':''} on:blur={loadModels}/>{/if}<div class="two"><div><label for="writing">Writing model</label><input id="writing" list="models" bind:value={modelWrite} placeholder="Enter or choose a model"/></div><div><label for="structuring">Structuring model</label><input id="structuring" list="models" bind:value={modelStruct} placeholder="Enter or choose a model"/></div></div><datalist id="models">{#each models as m}<option value={m.id||m}></option>{/each}</datalist><p class="help">Writing model drafts prose and ideas. Structuring model turns responses into card suggestions; a smaller, cheaper model is fine.</p><details><summary>Advanced</summary><label for="budget">Context budget (tokens)</label><input id="budget" type="number" min="1000" bind:value={budget}/><label for="style-budget">Style allocation (tokens, soft limit)</label><input id="style-budget" type="number" min="100" max="20000" bind:value={styleBudget}/><p class="help">Samples are shortened first. Required rules and notes must fit within the total context budget.</p><div class="two"><div><label for="tempwrite">Writing temperature</label><input id="tempwrite" type="number" min="0" max="2" step="0.1" bind:value={tempWrite}/></div><div><label for="tempstruct">Structuring temperature</label><input id="tempstruct" type="number" min="0" max="2" step="0.1" bind:value={tempStruct}/></div></div></details><p class="help" aria-live="polite">{testStatus}</p><div class="foot"><button class="btn ghost" disabled={busy} on:click={testConnection}>Test connection</button><a class="btn ghost" href={returnTo}>Cancel</a><button class="btn" disabled={busy} on:click={saveSettings}>Save settings</button></div></section><section class="settings-panel dlg prompt-editor"><h2>AI prompts</h2><p class="help">Edit the instructions used by the AI. Saved prompts apply to future requests and remain saved when Reefnote restarts. Card selection, conversation history, and other request context are managed by Reefnote.</p><label for="prompt-select">Prompt</label><select id="prompt-select" bind:value={selectedPrompt} on:change={selectPrompt} disabled={promptBusy}>{#each prompts as prompt}<option value={prompt.id}>{promptLabel(prompt.id)}{prompt.modified?' · Modified':''}</option>{/each}</select><label for="prompt-text">Instructions {currentPrompt?.modified?'(modified)':'(default)'}</label><textarea id="prompt-text" class="prompt-text" bind:value={promptDraft} disabled={promptBusy} spellcheck="false"></textarea><details><summary>View default instructions</summary><pre>{currentPrompt?.defaultValue}</pre></details><div class="foot"><button class="btn ghost" disabled={promptBusy} on:click={resetAllPrompts}>Reset all prompts</button><button class="btn ghost" disabled={promptBusy} on:click={()=>saveSelectedPrompt(true)}>Reset this prompt</button><button class="btn" disabled={promptBusy||!promptDraft.trim()||promptDraft===currentPrompt?.value} on:click={()=>saveSelectedPrompt()}>Save prompt</button></div></section><section class="settings-panel dlg"><StyleLibrary manager={true}/></section><section class="settings-panel dlg request-log"><h2>LLM request log</h2><p class="help">Latest 200 requests, including writing, structuring, summaries and tests. Tokens are reported by the provider; — means unavailable. Latency measures the full request.</p><button class="btn ghost" on:click={loadRequestLog}>Refresh log</button><div class="request-log-scroll"><table><thead><tr><th>Time / model</th><th>Input</th><th>Output</th><th>Latency</th><th>Status</th></tr></thead><tbody>{#each requestLog as request}<tr><td>{new Date(request.started_at).toLocaleString()}<br/>{request.provider} · {request.model}</td><td>{request.tokens_in??'—'}</td><td>{request.tokens_out??'—'}</td><td>{(request.latency_ms/1000).toFixed(2)}s</td><td>{request.status}</td></tr>{:else}<tr><td colspan="5">No requests logged yet.</td></tr>{/each}</tbody></table></div>
+<section class="settings-panel"><h1>Settings</h1><Appearance /></section>
+{#if loading}<p role="status">Loading settings…</p>{:else}<section class="settings-panel dlg"><h2>AI co-writer</h2><label for="provider">Provider</label><select id="provider" bind:value={provider} on:change={loadModels}>{#each [['anthropic','Anthropic'],['openai','OpenAI'],['google','Google Gemini'],['openrouter','OpenRouter'],['ollama','Ollama (local)'],['openai_compatible','OpenAI-compatible']] as [value,label]}<option {value}>{label}</option>{/each}</select>{#if provider!=='ollama'}<label for="key">API key {settings.hasKey?'(saved; leave blank to keep)':''}</label><input id="key" type="password" autocomplete="new-password" bind:value={apiKey}/>{:else}<p class="help">No key needed for a local Ollama server.</p>{/if}{#if ['ollama','openai_compatible','openrouter'].includes(provider)}<label for="baseurl">Base URL</label><input id="baseurl" bind:value={baseUrl} placeholder={provider==='ollama'?'http://localhost:11434':''} on:blur={loadModels}/>{/if}<div class="two"><div><label for="writing">Writing model</label><input id="writing" list="models" bind:value={modelWrite} placeholder="Enter or choose a model"/></div><div><label for="structuring">Structuring model</label><input id="structuring" list="models" bind:value={modelStruct} placeholder="Enter or choose a model"/></div></div><datalist id="models">{#each models as m}<option value={m.id||m}></option>{/each}</datalist><p class="help">Writing model drafts prose and ideas. Structuring model turns responses into card suggestions; a smaller, cheaper model is fine.</p><details><summary>Inline suggestions</summary><label for="inline-options">Number of options</label><input id="inline-options" type="number" min="2" max="5" bind:value={inlineOptions}/><label><input type="checkbox" bind:checked={inlineBreak}/> Include a break from a group when the field has a group norm</label><label for="inline-model">Model</label><select id="inline-model" bind:value={inlineModel}><option value="main">Main model</option><option value="struct">Structuring model</option></select></details><details><summary>Advanced</summary><label for="budget">Context budget (tokens)</label><input id="budget" type="number" min="1000" bind:value={budget}/><label for="style-budget">Style allocation (tokens, soft limit)</label><input id="style-budget" type="number" min="100" max="20000" bind:value={styleBudget}/><p class="help">Samples are shortened first. Required rules and notes must fit within the total context budget.</p><div class="two"><div><label for="tempwrite">Writing temperature</label><input id="tempwrite" type="number" min="0" max="2" step="0.1" bind:value={tempWrite}/></div><div><label for="tempstruct">Structuring temperature</label><input id="tempstruct" type="number" min="0" max="2" step="0.1" bind:value={tempStruct}/></div></div></details><p class="help" aria-live="polite">{testStatus}</p><div class="foot"><button class="btn ghost" disabled={busy} on:click={testConnection}>Test connection</button><a class="btn ghost" href={returnTo}>Cancel</a><button class="btn" disabled={busy} on:click={saveSettings}>Save settings</button></div></section><section class="settings-panel dlg prompt-editor"><h2>AI prompts</h2><p class="help">Edit the instructions used by the AI. Saved prompts apply to future requests and remain saved when Reefnote restarts. Card selection, conversation history, and other request context are managed by Reefnote.</p><label for="prompt-select">Prompt</label><select id="prompt-select" bind:value={selectedPrompt} on:change={selectPrompt} disabled={promptBusy}>{#each prompts as prompt}<option value={prompt.id}>{promptLabel(prompt.id)}{prompt.modified?' · Modified':''}</option>{/each}</select><ExpandableEditor label="Instructions" disabled={promptBusy}><label slot="label" class="editor-label" for="prompt-text">Instructions {currentPrompt?.modified?'(modified)':'(default)'}</label><textarea id="prompt-text" class="prompt-text" bind:value={promptDraft} disabled={promptBusy} spellcheck="false"></textarea></ExpandableEditor><details><summary>View default instructions</summary><pre>{currentPrompt?.defaultValue}</pre></details><div class="foot"><button class="btn ghost" disabled={promptBusy} on:click={resetAllPrompts}>Reset all prompts</button><button class="btn ghost" disabled={promptBusy} on:click={()=>saveSelectedPrompt(true)}>Reset this prompt</button><button class="btn" disabled={promptBusy||!promptDraft.trim()||promptDraft===currentPrompt?.value} on:click={()=>saveSelectedPrompt()}>Save prompt</button></div></section><section class="settings-panel dlg"><StyleLibrary manager={true}/></section>
+<section class="settings-panel dlg request-log">
+ <h2>Request Log</h2>
+ <p class="help">Latest 200 requests. Gemini cost estimates use standard paid rates in USD and account for cached input and thinking tokens. A dash means the value is unavailable.</p>
+ <button class="btn ghost" on:click={loadRequestLog}>Refresh log</button>
+ <div class="request-log-scroll">
+  <table>
+   <thead><tr><th>Time / model</th><th>Input tokens</th><th>Output tokens</th><th>Input cost</th><th>Output cost</th><th>Total cost</th><th>Latency</th><th>Status</th></tr></thead>
+   <tbody>
+    {#each requestLog as request (request.id)}
+     {@const total = request.input_cost_usd != null && request.output_cost_usd != null
+      ? request.input_cost_usd + request.output_cost_usd : null}
+     <tr>
+      <td>{new Date(request.started_at).toLocaleString()}<br/>{request.provider} · {request.model}</td>
+      <td>{request.tokens_in??'—'}</td>
+      <td>{request.tokens_out??'—'}</td>
+      <td>{displayCost(request.input_cost_usd)}</td>
+      <td>{displayCost(request.output_cost_usd)}</td>
+      <td>{displayCost(total)}</td>
+      <td>{(request.latency_ms/1000).toFixed(2)}s</td>
+      <td>{request.status}</td>
+     </tr>
+    {:else}
+     <tr><td colspan="8">No requests logged yet.</td></tr>
+    {/each}
+   </tbody>
+  </table>
+ </div>
 </section>{/if}</div></main>
 <style>
  .settings-page{height:100dvh;overflow:auto;padding:32px 24px 64px}

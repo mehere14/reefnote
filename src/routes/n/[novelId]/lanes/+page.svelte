@@ -1,4 +1,5 @@
 <script lang="ts">
+ import ExpandableEditor from '$lib/components/ExpandableEditor.svelte';
  import {onMount,tick} from 'svelte';
  import {page} from '$app/stores';
  import {goto} from '$app/navigation';
@@ -212,7 +213,7 @@
  async function hover(b:any|null){hoverBeat=b?.id||'';lines=[];if(!b||!gridEl)return;await tick();const box=gridEl.getBoundingClientRect(),from=(gridEl.querySelector(`[data-beat="${b.id}"]`)||gridEl.querySelector(`[data-scene="${b.id}"]`))?.getBoundingClientRect();if(!from)return;
   for(const l of g.links as any[]){if(l.label!==BECAUSE_OF||l.from_id!==b.id)continue;const to=causeTarget(l.to_id)?.getBoundingClientRect();if(to)lines=[...lines,{x1:from.left-box.left+gridEl.scrollLeft,y1:from.top+from.height/2-box.top+gridEl.scrollTop,x2:to.right-box.left+gridEl.scrollLeft,y2:to.top+to.height/2-box.top+gridEl.scrollTop}];}}
 
- onMount(()=>{mounted=true;const theme=localStorage.getItem('novel-theme');if(theme)document.documentElement.dataset.theme=theme;try{coldAfter=Number(localStorage.getItem('reef-lane-cold'))||COLD_AFTER;showBackstory=localStorage.getItem('reef-lane-backstory')==='1';}catch{}const mq=matchMedia('(max-width: 960px)');phone=mq.matches;const on=()=>phone=mq.matches;mq.addEventListener('change',on);return()=>mq.removeEventListener('change',on);});
+ onMount(()=>{mounted=true;try{coldAfter=Number(localStorage.getItem('reef-lane-cold'))||COLD_AFTER;showBackstory=localStorage.getItem('reef-lane-backstory')==='1';}catch{}const mq=matchMedia('(max-width: 960px)');phone=mq.matches;const on=()=>phone=mq.matches;mq.addEventListener('change',on);return()=>mq.removeEventListener('change',on);});
  function savePrefs(){try{localStorage.setItem('reef-lane-cold',String(coldAfter));localStorage.setItem('reef-lane-backstory',showBackstory?'1':'0');}catch{}}
  const beatTitle=(b:any)=>b.title||'Untitled beat';
  /** Body lines after the first (the first usually repeats the title). */
@@ -375,7 +376,7 @@
    {:else if sel}
     <p class="kicker">{sel.type==='event'?'Event':'Beat'}{sel.turning_point_id?' · linked to a turning point':''}</p>
     <label for="beat-title">Title</label><input id="beat-title" bind:value={draftTitle} on:blur={saveDraft}/>
-    <label for="beat-body">What happens</label><textarea id="beat-body" rows="4" bind:value={draftBody} on:blur={saveDraft}></textarea>
+    <ExpandableEditor label="What happens"><label slot="label" class="editor-label" for="beat-body">What happens</label><textarea id="beat-body" rows="4" bind:value={draftBody} on:blur={saveDraft}></textarea></ExpandableEditor>
     {#if sel.turning_point_id}<p class="hint">Edits here also update the turning point, which goes back to draft for approval.</p>{/if}
     <div class="row2">
      <div><label for="beat-lane">Lane</label><select id="beat-lane" value={selPlacement?.lane_id||''} on:change={e=>e.currentTarget.value?changeLane(e.currentTarget.value):unplace(sel.id)}><option value="">No lane</option>{#each lanes as lane}<option value={lane.id}>{lane.card.title}</option>{/each}</select></div>
@@ -407,7 +408,7 @@
    {:else}
     <label for="lane-type">Type</label><select id="lane-type" bind:value={newLaneType}>{#each NEW_TYPES as t}<option value={t}>{t}</option>{/each}</select>
     <label for="lane-title">Title</label><input id="lane-title" bind:value={newLaneTitle} required/>
-    <label for="lane-body">{newLaneType==='plot'?'Premise':'Notes'} <small>(optional)</small></label><textarea id="lane-body" rows="3" bind:value={newLaneBody}></textarea>
+    <ExpandableEditor label={newLaneType==='plot'?'Premise':'Notes'}><label slot="label" class="editor-label" for="lane-body">{newLaneType==='plot'?'Premise':'Notes'} <small>(optional)</small></label><textarea id="lane-body" rows="3" bind:value={newLaneBody}></textarea></ExpandableEditor>
    {/if}
    <div class="foot"><button type="button" class="btn ghost" on:click={()=>addDialog.close()}>Cancel</button><button class="btn" disabled={busy||(addMode==='existing'?!laneChoice:!newLaneTitle.trim())}>Add lane</button></div>
   </form>

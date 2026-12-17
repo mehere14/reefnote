@@ -1,2 +1,10 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link rel="icon" href="/favicon.svg" type="image/svg+xml" /><meta name="theme-color" content="#EAF0EE" />%sveltekit.head%</head><body data-sveltekit-preload-data="hover"><div style="display: contents">%sveltekit.body%</div></body></html>
+<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link rel="icon" href="/favicon.svg" type="image/svg+xml" /><meta name="theme-color" content="#EAF0EE" /><script>
+ // Restore the palette before first paint. The layout tracks subsequent changes.
+ try {
+   const saved = localStorage.getItem('novel-theme');
+   const mode = saved === 'dark' || saved === 'light' ? saved : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+   document.documentElement.dataset.theme = mode;
+   document.documentElement.dataset.palette = localStorage.getItem('reef-palette-' + mode) || 'Reef';
+ } catch {}
+</script>%sveltekit.head%</head><body data-sveltekit-preload-data="hover"><div style="display: contents">%sveltekit.body%</div></body></html>

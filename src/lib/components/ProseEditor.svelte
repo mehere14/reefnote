@@ -1,4 +1,5 @@
 <script lang="ts">
+ import ExpandableEditor from '$lib/components/ExpandableEditor.svelte';
  import { onMount } from 'svelte';
  import { EditorState, Compartment } from '@codemirror/state';
  import { EditorView, keymap } from '@codemirror/view';
@@ -33,6 +34,8 @@
 
  onMount(()=>{(async()=>{try{let data=await api(`/cards/${sceneId}/prose?offset=0&limit=200000`);let text=data.text||'';rev=data.rev;while(data.next!=null){data=await api(`/cards/${sceneId}/prose?offset=${data.next}&limit=200000`);text+=data.text||'';}if(!alive)return;saved=text;view=new EditorView({parent:host,state:EditorState.create({doc:text,extensions:[editable.of(EditorView.editable.of(true)),EditorView.lineWrapping,keymap.of([{key:'Mod-s',run:()=>{save(true);return true;}}]),EditorView.updateListener.of(u=>{if(u.docChanged){state='Unsaved';clearTimeout(timer);timer=setTimeout(()=>save(false),600);}}),EditorView.domEventHandlers({blur:()=>{clearTimeout(timer);save(true);}}),EditorView.contentAttributes.of({'aria-label':'Scene prose'})]})});state='Saved';}catch(e:any){state=e.message;}})();return()=>{alive=false;clearTimeout(timer);save(true);view?.destroy();};});
 </script>
-<div class="prose-editor" bind:this={host}></div>
+<ExpandableEditor label="Scene prose" getText={() => view?.state.doc.toString() ?? ''}>
+ <div class="prose-editor" bind:this={host}></div>
+</ExpandableEditor>
 <div class="saving" aria-live="polite">{state}</div>
 {#if hint && view && view.state.doc.length > 180000}<p class="help">This scene is very long. Splitting it makes drafting and checks sharper. <button class="chip" on:click={split}>Split at cursor</button> <button class="plain" on:click={()=>hint=false}>Dismiss</button></p>{/if}
