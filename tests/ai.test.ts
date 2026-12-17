@@ -127,20 +127,20 @@ test('chapter chat refreshes later characters, scene links, and reserves earlier
  const n=novel(),chapter=core.createCard(n,{type:'chapter',title:'Prologue'}),scene=core.createCard(n,{type:'scene',title:'Council',body:'COUNCIL PLAN',parentId:chapter.id});
  const {assemble}=await import('../src/lib/server/ai/context');const config={provider:'openai',modelWrite:'mock',modelStruct:'mock',budget:12000};
  const before=assemble(n,chapter.id,'card_chat','Rewrite',config);
- const character=core.createCard(n,{type:'character',title:'Tsering-Ma',body:'CURRENT CHARACTER BACKSTORY'});
+ const character=core.createCard(n,{type:'character',title:'Mae Bell',body:'CURRENT CHARACTER BACKSTORY'});
  core.createLink({fromId:scene.id,toId:character.id,label:''});
- const unlinked=core.createCard(n,{type:'character',title:'Amissa',body:'The renamed machine.'});
+ const unlinked=core.createCard(n,{type:'character',title:'Lumen',body:'The renamed machine.'});
  const rule=core.createCard(n,{type:'rule',title:'Names',body:'Use Balti inspired names.'});
- db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,created_at) VALUES(?,?,?,?,?,?)').run('decision-'+n,n,chapter.id,'user','Rename Nyx-7 to Amissa.',1);
+ db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,created_at) VALUES(?,?,?,?,?,?)').run('decision-'+n,n,chapter.id,'user','Rename Bolt-2 to Lumen.',1);
  for(let i=0;i<14;i++)db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,created_at) VALUES(?,?,?,?,?,?)').run(`long-${n}-${i}`,n,chapter.id,i%2?'assistant':'user',i%2?'Old draft. '.repeat(3000):'Continue.',i+2);
  const after=assemble(n,chapter.id,'card_chat','Rewrite using the new names.',config);
  assert(!before.manifest.some(x=>x.card_id===character.id));
  assert(after.manifest.some(x=>x.card_id===character.id&&x.form==='full'));
  assert(after.manifest.some(x=>x.card_id===unlinked.id));assert(after.manifest.some(x=>x.card_id===rule.id));
  assert(after.text.includes('CURRENT CHARACTER BACKSTORY'));assert(after.text.includes('COUNCIL PLAN'));
- assert(after.text.includes('Rename Nyx-7 to Amissa.'));assert(after.text.endsWith('Current writer request: Rewrite using the new names.'));
+ assert(after.text.includes('Rename Bolt-2 to Lumen.'));assert(after.text.endsWith('Current writer request: Rewrite using the new names.'));
  const restricted=assemble(n,chapter.id,'card_chat','Rewrite',config,1,true,true);
- assert(!restricted.manifest.some(x=>x.card_id===character.id));assert(restricted.text.includes('Rename Nyx-7 to Amissa.'));
+ assert(!restricted.manifest.some(x=>x.card_id===character.id));assert(restricted.text.includes('Rename Bolt-2 to Lumen.'));
 });
 
 test('new chats recover orphaned responses while preserving live pending turns',async()=>{

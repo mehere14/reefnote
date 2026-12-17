@@ -29,7 +29,7 @@ Non-negotiables (existing Reefnote principles):
 - `elements`: subplot metadata on a scene card (subplot_id, turning_point_id, position, time_marker, summary, status, prose_state). Scenes may be chapterless.
 - `element_links` has `shares_scene_with` (unused).
 - Beat cards must have a scene parent (`core.ts` line ~26, `ai/structure.ts` line ~50).
-- Live novel "The Andicoralians": 5 plots, 10 turning points, 18 scenes (14 elements, all chapterless), 1 chapter, 0 beat cards, 0 time markers.
+- Example novel: 5 plots, 10 turning points, 18 scenes (14 elements, all chapterless), 1 chapter, 0 beat cards, 0 time markers.
 
 ### Co-writer context today (`src/lib/server/ai/context/index.ts`)
 Two separate paths:
@@ -210,7 +210,7 @@ Flows:
 
 **Phase 1: grid (read / place / move)**
 - Migration, rule changes, lanes API, grid page, tray, backstory region, scene grouping, turning point bridging.
-- Accept: on The Andicoralians copy, add lanes for 3 plots + 1 character + 1 question card; turning points appear in their plot trays; place them; drag across slots and lanes; group two beats into a collision scene; place a backstory event at slot < 0 and link `because of`; reload persists; subplot mode still works unchanged.
+- Accept: on a test copy, add lanes for 3 plots + 1 character + 1 question card; turning points appear in their plot trays; place them; drag across slots and lanes; group two beats into a collision scene; place a backstory event at slot < 0 and link `because of`; reload persists; subplot mode still works unchanged.
 
 **Phase 2: chapter layout + lane-aware context**
 - Slice from grid; chapter Layout tab with Pull in / Create; Open scene; Plan from beats; draft scene and draft chapter with lane-aware context; manifest shows lanes.

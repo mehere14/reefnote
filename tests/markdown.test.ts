@@ -16,11 +16,11 @@ describe('chat Markdown', () => {
   expect(renderMarkdown('\\(\\rightarrow\\)')).toContain('→');
  });
  it('separates headings from adjacent body text and formats screenshot examples', () => {
-  const html=renderMarkdown('## Option A: The Monopole Cemetery\n* **Not an Ancient God-Machine, But a Wreck:** Kirtuana finds a **human starship**.\n* **The Unexpected Twist:** An *exact duplicate*.\n\n---\n\nWhy **Somatic Anchoring** matters.');
-  expect(html).toContain('<h2>Option A: The Monopole Cemetery</h2>');
+  const html=renderMarkdown('## Option A: The Old Wharf\n* **A Hidden Cargo:** Nell finds a **sealed crate**.\n* **The Unexpected Twist:** An *exact duplicate*.\n\n---\n\nWhy **The Ledger** matters.');
+  expect(html).toContain('<h2>Option A: The Old Wharf</h2>');
   expect(html).toContain('<ul>');
-  expect(html).toContain('<li><strong>Not an Ancient God-Machine, But a Wreck:</strong>');
-  expect(html).toContain('<strong>human starship</strong>');
+  expect(html).toContain('<li><strong>A Hidden Cargo:</strong>');
+  expect(html).toContain('<strong>sealed crate</strong>');
   expect(html).toContain('<em>exact duplicate</em>');
   expect(html).toContain('<hr>');
   expect(html).not.toContain('**');
@@ -42,7 +42,7 @@ describe('chat Markdown', () => {
  });
  it('renders each streaming update independently, including completed emphasis', () => {
   expect(renderMarkdown('A **human')).toContain('A **human');
-  expect(renderMarkdown('A **human starship**.')).toContain('<strong>human starship</strong>');
+  expect(renderMarkdown('A **sealed crate**.')).toContain('<strong>sealed crate</strong>');
   expect(renderMarkdown('')).toBe('');
  });
 });

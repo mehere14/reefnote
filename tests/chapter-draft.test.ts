@@ -49,10 +49,10 @@ it('protects edits made during generation and retains completed scenes after a l
 });
 
 it('passes chapter conversation and characters from other scenes to each scene draft',async()=>{
- const {chapter,first}=setup();const character=core.createCard('n',{type:'character',title:'Amissa',body:'RENAMED MACHINE BACKSTORY'});
+ const {chapter,first}=setup();const character=core.createCard('n',{type:'character',title:'Lumen',body:'RENAMED MACHINE BACKSTORY'});
  core.createLink({fromId:first.id,toId:character.id,label:''});
- db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,created_at) VALUES(?,?,?,?,?,?)').run('rename','n',chapter.id,'user','Rename Nyx-7 to Amissa.',1);
+ db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,created_at) VALUES(?,?,?,?,?,?)').run('rename','n',chapter.id,'user','Rename Bolt-2 to Lumen.',1);
  const calls=mock(()=> 'Revised prose.');const {turnId}=await(await begin(chapter.id)).json();await(await call('GET',`turns/${turnId}/stream`)).text();
  expect(calls).toHaveLength(2);
- for(const call of calls){expect(call.messages[0].content).toContain('Rename Nyx-7 to Amissa.');expect(call.messages[0].content).toContain('RENAMED MACHINE BACKSTORY');}
+ for(const call of calls){expect(call.messages[0].content).toContain('Rename Bolt-2 to Lumen.');expect(call.messages[0].content).toContain('RENAMED MACHINE BACKSTORY');}
 });
