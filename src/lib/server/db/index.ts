@@ -1,3 +1,4 @@
+import {migrateGroups} from './group-schema';
 import {migratePlots} from './plot-migration';
 import { migrateSubplots } from './subplot-schema';
 import { migrateLanes } from './lane-schema';
@@ -11,9 +12,16 @@ const db = new Database(path);
 db.pragma('journal_mode = WAL'); db.pragma('foreign_keys = ON'); db.pragma('synchronous = NORMAL');
 const schema = schemaSql.replace(/CREATE TABLE /g, 'CREATE TABLE IF NOT EXISTS ').replace(/CREATE INDEX /g, 'CREATE INDEX IF NOT EXISTS ').replace(/CREATE VIRTUAL TABLE /g, 'CREATE VIRTUAL TABLE IF NOT EXISTS ');
 db.exec(schema);
+db.transaction(()=>{
+ const columns = new Set((db.prepare('PRAGMA table_info(llm_requests)').all() as Array<{name:string}>).map(column=>column.name));
+ for (const name of ['input_cost_usd', 'output_cost_usd']) {
+  if (!columns.has(name)) db.exec(`ALTER TABLE llm_requests ADD COLUMN ${name} REAL`);
+ }
+}).immediate();
 db.exec(`CREATE TRIGGER IF NOT EXISTS cards_fts_delete AFTER DELETE ON cards BEGIN DELETE FROM fts WHERE card_id=OLD.id; END;`);
 if (!(db.prepare('PRAGMA table_info(turns)').all() as Array<{name:string}>).some(x=>x.name==='include_card_context')) db.exec('ALTER TABLE turns ADD COLUMN include_card_context INTEGER NOT NULL DEFAULT 1');
 if (!(db.prepare('PRAGMA table_info(turns)').all() as Array<{name:string}>).some(x=>x.name==='only_current_card')) db.exec('ALTER TABLE turns ADD COLUMN only_current_card INTEGER NOT NULL DEFAULT 0');
+if (!(db.prepare('PRAGMA table_info(turns)').all() as Array<{name:string}>).some(x=>x.name==='context_card_ids')) db.exec("ALTER TABLE turns ADD COLUMN context_card_ids TEXT NOT NULL DEFAULT '[]'");
 // Idempotent style migration and the same invariant for newly created novels.
 export function migrateStyles(){db.transaction(()=>{
  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS one_book_style_per_novel ON cards(novel_id) WHERE type='style' AND subtype='book';
@@ -56,6 +64,7 @@ export function migrateStyles(){db.transaction(()=>{
  for(const [name,definition] of [['style_context',"TEXT NOT NULL DEFAULT '[]'"],['style_exclusions',"TEXT NOT NULL DEFAULT '[]'"]])if(!(db.prepare('PRAGMA table_info(turns)').all() as Array<{name:string}>).some(x=>x.name===name))db.exec(`ALTER TABLE turns ADD COLUMN ${name} ${definition}`);
 })();}
 migrateStyles();
+migrateGroups(db);
 // Chats retain card metadata without a card foreign key, including after deletion.
 db.exec(`CREATE TABLE IF NOT EXISTS chats (
  id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,

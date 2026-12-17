@@ -12,7 +12,7 @@ export async function convertWriting(provider:Provider,input:{model:string;flow:
  let validationError='';
  for(let attempt=0;attempt<2;attempt++){
   try{
-   const out=await provider.structured({model:input.model,system:getPrompt('structure'),prompt:JSON.stringify({flow:input.flow,scope:input.scope,allowed:permissions[input.flow],sections:proposalSections(input.text,input.flow),cards:input.cards,validationError}),schema:reviewSchema,maxTokens:8000,signal:input.signal});
+   const out=await provider.structured({model:input.model,system:getPrompt('structure')+(input.flow==='capture'?'\nEach numbered proposal contains a complete card body. For characters use the whole section reference without anchors or fields_refs. Keep all nested headings together. Update existing characters with field "body" and mode "replace".':''),prompt:JSON.stringify({flow:input.flow,scope:input.scope,allowed:permissions[input.flow],sections:proposalSections(input.text,input.flow),cards:input.cards,validationError}),schema:reviewSchema,maxTokens:8000,signal:input.signal});
    return reviewSchema.parse(out);
   }catch(error){
    if(input.signal?.aborted)throw error;

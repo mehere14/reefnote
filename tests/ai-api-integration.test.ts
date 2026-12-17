@@ -171,3 +171,34 @@ describe('chapter workspace conversations and references',()=>{
   expect((await json('GET',`cards/${scene.id}/prose`)).body.text).toBe('Original.\n\nEdited continuation.');
  });
 });
+
+it('keeps profile fields together when Suggest cards updates one character and creates another',async()=>{
+ const n=await configuredNovel();
+ const original='Navigator.\n## Keepsake\nCompass\n## Likes\nSnow';
+ const mira=(await json('POST',`novels/${n.id}/cards`,{type:'character',title:'Mira',body:original})).body.card;
+ mockProvider('Understood.',{suggestions:[]});
+ const start=await json('POST',`novels/${n.id}/turns`,{scope:mira.id,flow:'card_chat',text:'Mira likes rain instead of snow, dislikes crowds and eats mangoes. She whispers. Add Jo, who likes chess.'});
+ await(await request('GET',`turns/${start.body.turnId}/stream`)).text();
+ const updated=original.replace('Snow','Rain')+'\n## Dislikes\nCrowds\n## Food & drink\nMangoes\n## Voice\n### Dialogue\nWhispers.\n';
+ mockProvider('# Mira\nReason: Correct preferences\n'+updated+'# Jo\n## Likes\nChess',{
+  suggestions:[
+   {action:'update_card',card_id:mira.id,field:'body',mode:'replace',text_ref:'S1',what:'Update Mira',why:'Correct preferences'},
+   {action:'create_card',type:'character',title:'Jo',text_ref:'S2',what:'Add Jo',why:'New character'}
+  ]
+ });
+ const generated=await json('POST',`novels/${n.id}/suggestions/generate`,{scope:mira.id});
+ expect(generated.status).toBe(200);
+ const prompt=received.at(-2)!.body.messages[0].content;
+ for(const label of ['## Likes','## Dislikes','## Food & drink'])expect(prompt).toContain(label);
+ const sections=JSON.parse(received.at(-1)!.body.messages[1].content).sections;
+ expect(Object.keys(sections)).toEqual(['S0','S1','S2']);
+ expect(sections.S1.text).toBe(updated);
+ expect(generated.body.suggestions).toHaveLength(2);
+ expect(db.prepare('SELECT body FROM cards WHERE id=?').get(mira.id)).toEqual({body:original});
+ for(const suggestion of generated.body.suggestions)expect((await json('POST',`suggestions/${suggestion.id}/accept`,{})).status).toBe(200);
+ const {resolveProfile}=await import('../src/lib/server/groups/resolve');
+ const profile=(id:string)=>Object.fromEntries(resolveProfile(id,n.id).facets.map(f=>[f.key,f.own]));
+ expect(profile(mira.id)).toEqual({keepsake:'Compass',likes:'Rain',dislikes:'Crowds',food:'Mangoes',voice:'### Dialogue\nWhispers.'});
+ const jo=db.prepare('SELECT id FROM cards WHERE novel_id=? AND title=?').get(n.id,'Jo') as {id:string};
+ expect(profile(jo.id)).toEqual({likes:'Chess'});
+});

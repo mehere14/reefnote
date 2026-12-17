@@ -1,3 +1,6 @@
+import {groupGraph} from '../../groups/resolve';
+import {contextGroups,profileSummary,sceneCharacters,isGroupField} from '../../groups/context';
+import {MEMBERSHIP_LABEL} from '../../../groups';
 import {plotReferenceContext,plotCardPool} from '../../subplots/service';
 import {proseContext} from '../../subplots/generation';
 import db from '../../db';
@@ -26,8 +29,32 @@ const recipes:Record<string,string[][]>={
 };
 for(const flow of ['expand','wantneed','hooks','card_chat'])recipes[flow]=recipes.flesh;
 recipes.earned=recipes.escapes;
+recipes.field_suggest=[['self'],['groups_of','linked','ancestors','premise'],['rules','outline','field_characters'],[]];
+recipes.voice_draft=[['self'],['groups_of','linked','premise'],['rules','outline'],['rejections']];
+for(const [flow,priority] of [['flesh',1],['wantneed',1],['draft',2],['dialogue',2],['check',2]] as const){
+ recipes[flow]=recipes[flow].map((items,i)=>i===priority?['groups_of',...items]:items);
+}
 type Item={card?:any;form?:string;text?:string;id?:string};
-export function assemble(novel:string,scope:string,flow:string,user:string,c:Config,scale=1,includeCardContext=true,onlyCurrentCard=false,styleExclusions:string[]=[],previousDraft?:string,historyScope=scope){
+// Explicit references are reserved before automatic context, including in conversation-only mode.
+export function assemble(novel:string,scope:string,flow:string,user:string,c:Config,scale=1,includeCardContext=true,onlyCurrentCard=false,styleExclusions:string[]=[],previousDraft?:string,historyScope=scope,contextCardIds:string[]=[]){
+ if(!contextCardIds.length)return assembleBase(novel,scope,flow,user,c,scale,includeCardContext,onlyCurrentCard,styleExclusions,previousDraft,historyScope);
+ const selected=[...new Set(contextCardIds)].map(id=>{
+  const card=db.prepare('SELECT * FROM cards WHERE id=? AND novel_id=?').get(id,novel) as any;
+  if(!card)throw Object.assign(new Error('A selected context card is no longer available in this novel. Remove it and try again.'),{status:400});
+  return card;
+ });
+ const pieces=selected.map(card=>{
+  const prose=card.type==='scene'?(db.prepare('SELECT text FROM scene_prose WHERE scene_id=?').get(card.id) as {text:string}|undefined)?.text:undefined;
+  return `=== SELECTED ${card.type.toUpperCase()}: ${card.title} [id:${card.id}] ===\n`+JSON.stringify({aliases:JSON.parse(card.aliases),body:card.body,fields:JSON.parse(card.fields),...(prose?{prose}:{})});
+ });
+ const prefix='Cards explicitly selected by the writer for this message:\n\n'+pieces.join('\n\n');
+ const cost=tokens(prefix)+2;
+ const budget=Math.floor(Math.min((c.contextWindow||modelWindow(c.modelWrite))*.6,c.budget||60000)*scale);
+ if(cost>budget*.6)throw Object.assign(new Error('The selected context cards are too large for this request. Remove some cards or increase the context budget in Settings.'),{status:400});
+ const base=assembleBase(novel,scope,flow,user,{...c,budget:budget-cost},1,includeCardContext,onlyCurrentCard,styleExclusions,previousDraft,historyScope);
+ return {...base,budget,text:prefix+'\n\n'+base.text,manifest:[...selected.map((card,i)=>({card_id:card.id,form:'selected card',tokens:tokens(pieces[i])})),...base.manifest.filter(item=>!selected.some(card=>card.id===item.card_id))],cards:[...selected,...base.cards.filter(card=>!selected.some(ref=>ref.id===card.id))]};
+}
+function assembleBase(novel:string,scope:string,flow:string,user:string,c:Config,scale=1,includeCardContext=true,onlyCurrentCard=false,styleExclusions:string[]=[],previousDraft?:string,historyScope=scope){
  const styleLayers=prepareStyle(styleForScope(novel,scope,includeCardContext&&onlyCurrentCard),styleExclusions,c.styleBudget||2000);
  const styleText=formatStyle(styleLayers);
  const styleCost=tokens(styleText);
@@ -49,13 +76,15 @@ export function assemble(novel:string,scope:string,flow:string,user:string,c:Con
   return {text,manifest:[...plotCardPool(plotScope).map(card=>({card_id:card.id,form:'full plot reference card',tokens:tokens(JSON.stringify(card))})),{card_id:scope,form:'subplot plan and summaries',tokens:tokens(JSON.stringify({subplot,turning_points:turningPoints}))},...scenes.map(scene=>({card_id:scene.scene_id,form:'plot scene plan and full prose',tokens:tokens(JSON.stringify(scene))}))],budget:c.budget||60000,self:undefined,cards:plotCardPool(plotScope),styleLayers,styleText};
  }
  const subplotElement=db.prepare('SELECT e.*,c.novel_id FROM elements e JOIN cards c ON c.id=e.scene_id WHERE e.scene_id=? AND e.subplot_id IS NOT NULL AND c.novel_id=?').get(scope,novel) as any;
- if(subplotElement&&['scene_draft','card_chat','capture','brainstorm','ask'].includes(flow)){const target=db.prepare('SELECT * FROM cards WHERE id=?').get(scope) as any;const prose=db.prepare('SELECT text FROM scene_prose WHERE scene_id=?').get(scope) as any;const context=onlyCurrentCard?{element:subplotElement,card:target}:proseContext(scope,false);const history=historyScope===scope?db.prepare('SELECT role,text FROM messages WHERE novel_id=? AND chat_id IS (SELECT id FROM chats WHERE novel_id=messages.novel_id AND scope=? AND archived_at IS NULL) ORDER BY created_at DESC,id DESC LIMIT 10').all(novel,scope):[];const text=JSON.stringify({context,target_prose:flow==='scene_draft'?undefined:prose?.text||'',conversation:[...history].reverse(),request:user});const cards=onlyCurrentCard?[target]:[target,...plotCardPool(subplotElement.subplot_id)] as any[];return {text,manifest:cards.map(card=>({card_id:card.id,form:card.id===scope?'target scene and prose':'linked card',tokens:tokens(card.body||'')})),budget:c.budget||60000,self:target,cards,styleLayers,styleText};}
+ if(subplotElement&&['scene_draft','card_chat','capture','brainstorm','ask'].includes(flow)){const target=db.prepare('SELECT * FROM cards WHERE id=?').get(scope) as any;const prose=db.prepare('SELECT text FROM scene_prose WHERE scene_id=?').get(scope) as any;const context=onlyCurrentCard?{element:subplotElement,card:target}:proseContext(scope,false);const history=historyScope===scope?db.prepare('SELECT role,text FROM messages WHERE novel_id=? AND chat_id IS (SELECT id FROM chats WHERE novel_id=messages.novel_id AND scope=? AND archived_at IS NULL) ORDER BY created_at DESC,id DESC LIMIT 10').all(novel,scope):[];const text=JSON.stringify({context,target_prose:flow==='scene_draft'?undefined:prose?.text||'',conversation:[...history].reverse(),request:user});const cards=onlyCurrentCard?[target]:[target,...plotCardPool(subplotElement.subplot_id)] as any[];return {text,manifest:[...cards.map(card=>({card_id:card.id,form:card.id===scope?'target scene and prose':'linked card',tokens:tokens(card.body||'')})),...('groups_of' in context?(context.groups_of||[]).map((g:{id:string;body:string})=>({card_id:g.id,form:'groups_of',tokens:tokens(g.body)})):[])],budget:c.budget||60000,self:target,cards,styleLayers,styleText};}
  const styleActive=['draft','dialogue','card_chat','capture'].includes(flow);
  const cards=(db.prepare('SELECT * FROM cards WHERE novel_id=? ORDER BY position,id').all(novel) as any[]).filter(x=>!onlyCurrentCard||x.id===scope).map(x=>{if(!styleActive)return x;const fields=JSON.parse(x.fields);delete fields.styleNotes;delete fields.stylePresetMode;return {...x,body:x.type==='character'?withoutVoice(x.body):x.type==='style'?'':x.body,fields:JSON.stringify(fields),digest:x.type==='character'?'':x.digest};});
  const links=onlyCurrentCard?[]:db.prepare('SELECT * FROM links WHERE novel_id=?').all(novel) as any[];
+ const groupContext=!onlyCurrentCard&&recipes[flow]?.some(items=>items.includes('groups_of')) ? groupGraph(novel) : null;
  const self=cards.find(x=>x.id===scope),byId=new Map(cards.map(x=>[x.id,x]));
  const ancestors:any[]=[];let parent=self?.parent_id;while(parent&&byId.has(parent)){const card=byId.get(parent);ancestors.push(card);parent=card.parent_id;}
  const scene=self?.type==='scene'?self:ancestors.find(x=>x.type==='scene');
+ const castCharacters=groupContext&&scene?sceneCharacters(scene.id):[];
  const chapter=self?.type==='chapter'?self:ancestors.find(x=>x.type==='chapter');
  const chapters=cards.filter(x=>x.type==='chapter');
  const scenes=cards.filter(x=>x.type==='scene').sort((a,b)=>(chapters.findIndex(x=>x.id===a.parent_id)-chapters.findIndex(x=>x.id===b.parent_id))||a.position-b.position||a.id.localeCompare(b.id));
@@ -79,11 +108,12 @@ export function assemble(novel:string,scope:string,flow:string,user:string,c:Con
  const manifest:Array<{card_id:string;form:string;tokens:number}>=[],pieces:string[]=[];let used=0;
  const seen=new Set<string>();
  const proseExcerpt=(id:string,tail=false,size=5400)=>{const row=db.prepare(tail?'SELECT substr(text,max(1,length(text)-?+1)) excerpt FROM scene_prose WHERE scene_id=?':'SELECT substr(text,1,?) excerpt FROM scene_prose WHERE scene_id=?').get(size,id) as any;return row?.excerpt||'';};
- function fallback(card:any){if(card.type==='chapter')return cards.filter(x=>x.parent_id===card.id&&x.type==='scene').map(s=>s.title+': '+(s.digest_rev>=s.rev&&s.digest?s.digest:s.body.slice(0,430)+' '+proseExcerpt(s.id,false,430))).join('\n').slice(0,1600);return card.body.slice(0,430)+'\n'+JSON.stringify(JSON.parse(card.fields)).slice(0,250);}
+ function fallback(card:any){if(card.type==='chapter')return cards.filter(x=>x.parent_id===card.id&&x.type==='scene').map(s=>s.title+': '+(s.digest_rev>=s.rev&&s.digest?s.digest:s.body.slice(0,430)+' '+proseExcerpt(s.id,false,430))).join('\n').slice(0,1600);return card.body.slice(0,430)+'\n'+JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(card.fields)).filter(([key])=>!isGroupField(key)))).slice(0,250);}
  function forms(card:any,preferred='full'){
   const heading=`=== ${card.type.toUpperCase()}: ${card.title} (${card.subtype}) [id:${card.id}] ===\n`;
   const related=links.filter(l=>l.from_id===card.id||l.to_id===card.id).map(l=>`${l.label} → ${byId.get(l.from_id===card.id?l.to_id:l.from_id)?.title||''}`).join('; ');
-  const full=heading+`Also called: ${JSON.parse(card.aliases).join(', ')}\n`+card.body+'\n'+Object.entries(JSON.parse(card.fields)).map(([k,v])=>`${k}: ${v}`).join('\n')+'\nLinks: '+related;
+  const profile=groupContext&&card.type==='character'?profileSummary(groupContext,card.id):'';
+  const full=heading+`Also called: ${JSON.parse(card.aliases).join(', ')}\n`+card.body+'\n'+Object.entries(JSON.parse(card.fields)).filter(([key])=>!isGroupField(key)).map(([k,v])=>`${k}: ${v}`).join('\n')+'\nLinks: '+related+(profile?'\n'+profile:'');
   const digest=heading+(card.digest_rev>=card.rev&&card.digest?card.digest:fallback(card));
   if(card.digest_rev<card.rev)enqueue('digest',`digest:${card.id}`,{cardId:card.id},30000);
   return preferred==='ref'?[{form:'ref',text:heading}]:preferred==='digest'?[{form:'digest',text:digest},{form:'ref',text:heading}]:[{form:'full',text:full},{form:'digest',text:digest},{form:'ref',text:heading}];
@@ -106,7 +136,18 @@ export function assemble(novel:string,scope:string,flow:string,user:string,c:Con
  case 'section':return self?[]:cardItems(cards.filter(x=>!x.parent_id&&sectionTypes[scope]?.includes(x.type)),'digest');
  case 'ancestors':return ancestors.map((card,i)=>({card,form:i?'digest':'full'}));
  case 'children':return cardItems(cards.filter(x=>x.parent_id===scope),self?.type==='scene'?'full':'digest');
- case 'linked':return cardItems(linked(scope));case 'linked2':return cardItems(linked(scope).flatMap(x=>linked(x.id)),'ref');
+ case 'linked':return cardItems(linked(scope).filter(card=>!groupContext||!links.some(l=>l.from_id===scope&&l.to_id===card.id&&l.label===MEMBERSHIP_LABEL)));
+ case 'field_characters':return cardItems(cards.filter(x=>x.type==='character'&&x.id!==scope),'ref');
+ case 'groups_of':{
+  if(!groupContext)return [];
+  const related=linked(scope).filter(x=>x.type==='character');
+  const subjects=[...(self?.type==='character'?[{id:self.id,full:true}]:[]),
+   ...castCharacters.map(c=>({id:c.character_id,full:c.priority===2})),...related.map(c=>({id:c.id,full:false}))];
+  return contextGroups(groupContext,subjects).flatMap(g=>{
+   const card=byId.get(g.id);
+   return card?[{card,form:g.full?'full':'digest',id:g.id+'#groups_of'}]:[];
+  });
+ }case 'linked2':return cardItems(linked(scope).flatMap(x=>linked(x.id)),'ref');
  case 'chapter_context':{
   if(!chapter)return [];
   const chapterScenes=cards.filter(x=>x.parent_id===chapter.id&&x.type==='scene');
@@ -115,7 +156,7 @@ export function assemble(novel:string,scope:string,flow:string,user:string,c:Con
   return [...cardItems(chapterScenes),...cardItems(related)];
  }
  case 'characters':return cardItems(cards.filter(x=>x.type==='character'),'digest');
- case 'cast':return cardItems(links.filter(l=>l.from_id===scene?.id&&['POV','present','set in','features'].includes(l.label)).map(l=>byId.get(l.to_id)));
+ case 'cast':return cardItems([...links.filter(l=>l.from_id===scene?.id&&['POV','present','set in','features'].includes(l.label)).map(l=>byId.get(l.to_id)),...castCharacters.map(c=>byId.get(c.character_id))]);
  case 'threads':return cardItems(links.filter(l=>descendants.has(l.from_id)&&['opens','advances','resolves','explores'].includes(l.label)).map(l=>byId.get(l.to_id)));
  case 'all_threads':return cardItems(cards.filter(x=>['plot','secret','theme','question'].includes(x.type)),'digest');
  case 'rules':return cardItems(cards.filter(x=>x.type==='rule'),'digest');case 'outline':return cardItems(cards.filter(x=>x.type==='outline'),'digest');
@@ -143,7 +184,7 @@ export function assemble(novel:string,scope:string,flow:string,user:string,c:Con
   let level=0;const options=group.map(item=>item.card?forms(item.card,item.form):[{form:'text',text:item.text||''}]);
   while(priority===0&&level<2&&options.reduce((sum,list)=>sum+tokens(list[Math.min(level,list.length-1)].text),0)>contextBudget-used)level++;
   for(let i=0;i<group.length;i++){
-   const item=group[i];if(item.card&&seen.has(item.card.id))continue;
+   const item=group[i];if(item.card&&seen.has(item.card.id)){if(item.id&&!manifest.some(m=>m.card_id===item.card.id&&m.form==='groups_of'))manifest.push({card_id:item.card.id,form:'groups_of',tokens:0});continue;}
    const list=options[i];let chosen=list[Math.min(level,list.length-1)];
    for(const option of list.slice(Math.min(level,list.length-1))){chosen=option;if(tokens(option.text)<=contextBudget-used)break;}
    let text=chosen.text;

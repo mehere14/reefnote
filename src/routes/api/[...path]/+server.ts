@@ -1,3 +1,4 @@
+import {handleGroups} from '$lib/server/groups/api';
 import {migratePlots} from '$lib/server/db/plot-migration';
 import { handleSubplots } from '$lib/server/subplots/api';
 import { handleLanes } from '$lib/server/lanes/api';
@@ -14,6 +15,7 @@ const handler:RequestHandler=async(event)=>{try{const {request,url}=event;const 
 const subplotResponse=await handleSubplots(event);if(subplotResponse)return subplotResponse;
 const laneResponse=await handleLanes(event);if(laneResponse)return laneResponse;
 const styleResponse=await handleStyle(event);if(styleResponse)return styleResponse;
+const groupResponse=await handleGroups(request,url.pathname.slice(5).split('/'));if(groupResponse)return groupResponse;
 if(kind==='novels'){
  if(!id&&method==='GET')return json(db.prepare('SELECT * FROM novels ORDER BY COALESCE(last_opened_at,updated_at) DESC').all());
  if(!id&&method==='POST'){const d=await body();if(d.title!==undefined&&typeof d.title!=='string')throw new CoreError(400,'title must be text');return json(db.transaction(()=>{const novel={id:ulid(),title:d.title||'Untitled novel',tagline:'a novel in progress',created_at:Date.now(),updated_at:Date.now(),last_opened_at:Date.now()};db.prepare('INSERT INTO novels(id,title,tagline,created_at,updated_at,last_opened_at) VALUES(@id,@title,@tagline,@created_at,@updated_at,@last_opened_at)').run(novel);const premiseCard=d.premise?createCard(novel.id,{type:'premise',title:'Premise',body:d.premise}):undefined;return{novel,premiseCard};})(),201);}
@@ -48,5 +50,5 @@ if(kind==='links'&&!id&&method==='POST')return json({link:createLink(await body(
 if(kind==='links'&&id&&method==='DELETE')return json(removeLink(id));
 if(kind==='versions'&&action==='restore'&&method==='POST')return json(restoreVersion(id));
 const ai=await handleAI(event);return ai||json({error:'Endpoint not found'},404);
-}catch(error){if(error instanceof CoreError)return json({error:error.message,...error.details},error.status);if(error instanceof ZodError)return json({error:'Invalid request',issues:error.issues},400);console.error(error);return json({error:'The request could not be completed'},500);}};
+}catch(error){if(error instanceof Error&&error.message==='That would make the group a member of itself.')return json({error:error.message},409);if(error instanceof CoreError)return json({error:error.message,...error.details},error.status);if(error instanceof ZodError)return json({error:'Invalid request',issues:error.issues},400);console.error(error);return json({error:'The request could not be completed'},500);}};
 export const GET=handler,POST=handler,PATCH=handler,PUT=handler,DELETE=handler;

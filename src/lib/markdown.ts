@@ -27,3 +27,5 @@ previewParser.renderer.rules.link_close = () => '</span>';
 export function renderMarkdown(text: string, interactive = true): string {
  return (interactive ? parser : previewParser).render(text);
 }
+
+export {getSection,setSection} from './markdown-sections';

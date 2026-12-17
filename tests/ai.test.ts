@@ -8,6 +8,32 @@ process.env.NOVEL_STUDIO_DB=':memory:';
 let db:any,api:any,structure:any,core:any,checks:any;
 beforeAll(async()=>{db=(await import('../src/lib/server/db/index')).default;core=await import('../src/lib/server/core');api=await import('../src/lib/server/ai/api');structure=await import('../src/lib/server/ai/structure');checks=await import('../src/lib/server/checks/index');});
 function novel(){const id='N'+Math.random();db.prepare('INSERT INTO novels(id,title,created_at,updated_at) VALUES(?,?,?,?)').run(id,'Test',Date.now(),Date.now());return id;}
+test('explicit context cards include unlinked facts and scene prose with automatic context off or restricted',async()=>{
+ const n=novel(),target=core.createCard(n,{type:'character',title:'Target',body:'Target fact'}),reference=core.createCard(n,{type:'group',title:'Distant group',body:'The group communicates through mirrors.'}),chapter=core.createCard(n,{type:'chapter',title:'Chapter'}),scene=core.createCard(n,{type:'scene',title:'Distant scene',parentId:chapter.id});
+ core.saveProse(scene.id,{text:'A mirror shatters at dawn.',baseRev:1});
+ const {assemble}=await import('../src/lib/server/ai/context');
+ const config={provider:'openai',modelWrite:'mock',modelStruct:'mock'};
+ for(const [automatic,onlyCurrent] of [[false,false],[true,true]]){
+  const context=assemble(n,target.id,'card_chat','Compare these cards',config,1,automatic,onlyCurrent,[],undefined,target.id,[reference.id,scene.id,reference.id]);
+  assert(context.text.includes('The group communicates through mirrors.'));assert(context.text.includes('A mirror shatters at dawn.'));
+  assert.equal(context.manifest.filter(x=>x.card_id===reference.id&&x.form==='selected card').length,1);
+  assert(context.cards.some(x=>x.id===scene.id));
+  assert.equal(context.text.includes('Target fact'),automatic);
+ }
+ assert.throws(()=>assemble(n,target.id,'card_chat','',config,1,true,false,[],undefined,target.id,['missing-card']),/no longer available/);
+ assert.throws(()=>assemble(n,target.id,'card_chat','',{...config,budget:50},1,true,false,[],undefined,target.id,[reference.id]),/too large/);
+});
+test('turns validate and persist selected card IDs and send their contents to the provider',async()=>{
+ const n=novel(),target=core.createCard(n,{type:'character',title:'Target'}),reference=core.createCard(n,{type:'rule',title:'Mirror law',body:'Mirrors cannot lie.'}),foreign=core.createCard(novel(),{type:'rule',title:'Foreign',body:'Private foreign rule.'});
+ const settings=await import('../src/lib/server/ai/settings');settings.saveConfig({provider:'openai',modelWrite:'mock',modelStruct:'mock'});
+ let prompt='';api.setProviderFactory(()=>({async *stream(o:any){prompt=o.messages[0].content;yield 'A response';},async structured(){return {suggestions:[]};},async test(){return {ok:true,msg:'OK'};},async listModels(){return [];}}));
+ const request=(path:string,method='GET',body?:any)=>api.handleAI({url:new URL('http://localhost/api/'+path),request:new Request('http://localhost/api/'+path,{method,...(body?{body:JSON.stringify(body)}:{})})});
+ const invalid=await request(`novels/${n}/turns`,'POST',{scope:target.id,flow:'card_chat',contextCardIds:[foreign.id]});assert.equal(invalid.status,400);
+ const {turnId}=await(await request(`novels/${n}/turns`,'POST',{scope:target.id,flow:'card_chat',text:'Discuss this',includeCardContext:false,contextCardIds:[reference.id,reference.id]})).json();
+ assert.deepEqual(JSON.parse(db.prepare('SELECT context_card_ids FROM turns WHERE id=?').get(turnId).context_card_ids),[reference.id]);
+ await(await request(`turns/${turnId}/stream`)).text();assert(prompt.includes('Mirrors cannot lie.'));assert(!prompt.includes('Private foreign rule.'));
+ assert(JSON.parse(db.prepare('SELECT context_manifest FROM turns WHERE id=?').get(turnId).context_manifest).some((entry:any)=>entry.card_id===reference.id&&entry.form==='selected card'));
+});
 test('sections and subanchors preserve exact pass-one text',()=>{const text='Intro\n## Escape\nType: trap-and-escape\n**The corner.** No doors.\n\n**Exits that fail.** Locked.\n';const parts=structure.sections(text);assert.equal(parts.S1.subtype,'trap-and-escape');assert.equal(parts.S1.text,'**The corner.** No doors.\n\n**Exits that fail.** Locked.\n');assert.equal(structure.resolveText('S1#corner',parts),'No doors.\n\n');});
 test('verbatim proposal acceptance and rejection memory',()=>{const n=novel(),text='## Oduya\nAn exact smuggler biography.\n\n';const out={suggestions:[{action:'create_card',type:'character',title:'Oduya',text_ref:'S1',what:'Add Oduya',why:'Writer asked'}]};db.prepare('INSERT INTO turns(id,novel_id,scope,flow,status,created_at) VALUES(?,?,?,?,?,?)').run('T1',n,'characters','capture','done',Date.now());const [s]=structure.materialize(n,'characters','capture',text,out,'T1');assert.equal(s.payload.body,'An exact smuggler biography.\n\n');const accepted=api.acceptSuggestion(s.id);assert.equal(accepted.card.body,s.payload.body);const linkTarget=core.createCard(n,{type:'character',title:'Other'});const link=structure.storeSuggestion(n,'characters','add_link',{from_id:accepted.card.id,to_id:linkTarget.id,label:'knows'},'Connect');api.rejectSuggestion(link.id);assert.equal(structure.storeSuggestion(n,'characters','add_link',link.payload,'Connect'),null);});
 test('replace becomes stale, force applies and appends remain safe',()=>{const n=novel(),card=core.createCard(n,{type:'character',title:'Ada',body:'old'});const s=structure.storeSuggestion(n,card.id,'update_card',{card_id:card.id,field:'body',mode:'replace',text:'new'},'Replace','',card.id);core.updateCard(card.id,{body:'user edit',baseRev:card.rev});assert.throws(()=>api.acceptSuggestion(s.id),(e:any)=>e.status===409&&e.reason==='changed');assert.equal(db.prepare('SELECT status FROM suggestions WHERE id=?').get(s.id).status,'stale');assert.equal(api.acceptSuggestion(s.id,{force:true}).card.body,'new');});
@@ -49,6 +75,81 @@ test('provider logs streaming usage and latency, including failed requests',asyn
  globalThis.fetch=async()=>new Response('Denied',{status:401});
  await assert.rejects(async()=>{for await(const _ of p.stream({model:'failure-test',system:'Help',messages:[],maxTokens:10,temperature:0})){};});
  const failed=db.prepare("SELECT * FROM llm_requests WHERE model='failure-test'").get();assert.equal(failed.status,'error');assert.equal(failed.tokens_in,null);
+ }finally{globalThis.fetch=original;}
+});
+
+test('Gemini Neon Plot Chat budgets for thinking and surfaces an empty MAX_TOKENS response',async()=>{
+ const {createProvider}=await import('../src/lib/server/ai/providers');
+ const {createSubplot}=await import('../src/lib/server/subplots/service');
+ const {saveConfig}=await import('../src/lib/server/ai/settings');
+ const n=novel(),plot=createSubplot(n,{title:'Test plot',premise:'The lighthouse goes dark.'});
+ const originalFetch=globalThis.fetch,originalFactory=api.providerFactory;
+ const model='models/gemini-4-neon';
+ const request=(path:string,body?:object)=>{
+  const url=new URL('http://localhost/api/'+path);
+  return api.handleAI({url,request:new Request(url,body?{method:'POST',body:JSON.stringify(body)}:undefined)});
+ };
+ const turn=async()=>{
+  const {turnId}=await(await request(`novels/${n}/turns`,{scope:plot.id,flow:'card_chat',text:'How could this end?'})).json();
+  return {turnId,output:await(await request(`turns/${turnId}/stream`)).text()};
+ };
+ try{
+  api.setProviderFactory(createProvider);
+  saveConfig({provider:'google',modelWrite:model,modelStruct:model});
+  let stopped=false,requests=0,body:any;
+  globalThis.fetch=async(_url,init)=>{
+   requests++;
+   body=JSON.parse(String(init?.body));
+   const candidate={content:{parts:[{thought:true,text:'Thinking summary'},{text:stopped?'':'Restore the light.'}]},finishReason:stopped?'MAX_TOKENS':'STOP'};
+   return new Response('data: '+JSON.stringify({
+    candidates:[candidate],
+    usageMetadata:{promptTokenCount:100,thoughtsTokenCount:stopped?16_384:50},
+   }));
+  };
+  const success=await turn();
+  assert.equal(body.generationConfig.maxOutputTokens,16_384);
+  assert.equal(body.generationConfig.thinkingConfig.thinkingLevel,'MEDIUM');
+  assert.match(body.contents[0].parts[0].text,/The lighthouse goes dark/);
+  assert.match(success.output,/event: done/);
+  assert.match(success.output,/Restore the light/);
+  assert.doesNotMatch(success.output,/Thinking summary/);
+
+  stopped=true;
+  const failed=await turn();
+  assert.match(failed.output,/event: error/);
+  assert.match(failed.output,/MAX_TOKENS/);
+  assert.doesNotMatch(failed.output,/event: done|Thinking summary/);
+  assert.equal(requests,2);
+  assert.equal(db.prepare("SELECT count(*) AS count FROM messages WHERE turn_id=? AND role='assistant'").get(failed.turnId).count,0);
+  const logged=db.prepare("SELECT status,output_cost_usd FROM llm_requests WHERE model=? AND status='error'").get(model);
+  assert.equal(logged.output_cost_usd,16_384*15/1_000_000);
+ }finally{
+  globalThis.fetch=originalFetch;
+  api.setProviderFactory(originalFactory);
+ }
+});
+
+test('Request Log stores Gemini estimates using the resolved model, cached input and thinking tokens', async()=>{
+ const {createProvider}=await import('../src/lib/server/ai/providers');
+ const original=globalThis.fetch;
+ const model='gemini-flash-latest';
+ const provider=createProvider({provider:'google',modelWrite:model,modelStruct:model});
+ try{
+  globalThis.fetch=async()=>new Response([
+   {modelVersion:'gemini-4-neon',usageMetadata:{promptTokenCount:1000,cachedContentTokenCount:500}},
+   {candidates:[{content:{parts:[{text:'Hello'}]}}],usageMetadata:{candidatesTokenCount:100}},
+   {usageMetadata:{thoughtsTokenCount:200,totalTokenCount:1300}},
+  ].map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''));
+  let text='';
+  for await(const delta of provider.stream({model,system:'Help',messages:[],maxTokens:500,temperature:0}))text+=delta;
+  assert.equal(text,'Hello');
+  const url=new URL('http://localhost/api/settings/requests');
+  const rows=await (await api.handleAI({url,request:new Request(url)})).json();
+  const row=rows.find((request:any)=>request.model===model);
+  assert.equal(row.tokens_in,1000);
+  assert.equal(row.tokens_out,100);
+  assert.equal(row.input_cost_usd,0.001575);
+  assert.equal(row.output_cost_usd,0.0045);
  }finally{globalThis.fetch=original;}
 });
 
@@ -181,7 +282,10 @@ test('attachments persist in chat and reach the provider on subsequent turns',as
 test('image adapters preserve native multimodal payloads for each provider',async()=>{
  const original=globalThis.fetch;const {createProvider}=await import('../src/lib/server/ai/providers');
  try{for(const kind of ['openai','anthropic','google']){
-  let body:any;globalThis.fetch=async(_url:any,opts:any)=>{body=JSON.parse(opts.body);return new Response('data: [DONE]\n');};
+  let body:any;globalThis.fetch=async(_url:any,opts:any)=>{
+   body=JSON.parse(opts.body);
+   return new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text:'Image received.'}]}}]}));
+  };
   const provider=createProvider({provider:kind,modelWrite:'mock',modelStruct:'mock'});
   for await(const _ of provider.stream({model:'mock',system:'',messages:[{role:'user',content:'Look',images:[{name:'photo.png',mime:'image/png',data:'aGVsbG8='}]}],maxTokens:10,temperature:0})){}
   if(kind==='openai')assert.equal(body.messages[1].content[1].image_url.url,'data:image/png;base64,aGVsbG8=');

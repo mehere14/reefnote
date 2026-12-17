@@ -90,7 +90,7 @@ CREATE TABLE suggestions (
   id          TEXT PRIMARY KEY,
   novel_id    TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
   turn_id     TEXT REFERENCES turns(id),      -- null for rule-check flags
-  origin      TEXT NOT NULL,                  -- 'ai' | 'rule'
+  origin      TEXT NOT NULL,                  -- 'ai' | 'inline' | 'rule'
   scope       TEXT NOT NULL,                  -- where it was raised (section key or card id)
   target_card_id TEXT REFERENCES cards(id) ON DELETE CASCADE, -- null for create_card
   base_rev    INTEGER,                        -- target card rev when suggested
@@ -100,7 +100,7 @@ CREATE TABLE suggestions (
   why         TEXT NOT NULL DEFAULT '',
   preview     TEXT NOT NULL DEFAULT '',
   fingerprint TEXT NOT NULL,                  -- for rejection memory (§8.7)
-  status      TEXT NOT NULL DEFAULT 'pending',-- pending | accepted | rejected | stale
+  status      TEXT NOT NULL DEFAULT 'pending',-- pending | accepted | rejected | stale | superseded
   resolved_at INTEGER,
   created_at  INTEGER NOT NULL
 );
@@ -131,6 +131,8 @@ CREATE TABLE llm_requests (
  latency_ms INTEGER NOT NULL,
  tokens_in INTEGER,
  tokens_out INTEGER,
- status TEXT NOT NULL
+ status TEXT NOT NULL,
+ input_cost_usd REAL,
+ output_cost_usd REAL
 );
 CREATE INDEX llm_requests_started ON llm_requests(started_at);
