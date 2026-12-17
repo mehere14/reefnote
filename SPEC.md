@@ -180,10 +180,12 @@ All fields are free text. Every type has `body`. Some types add named fields sto
 | all except chapter | Notes / plan (`body`, Markdown) | `cards.body` |
 | chapter | Purpose, Opens on, Closes on; Style notes | `fields.purpose`, `fields.opens`, `fields.closes`, `fields.styleNotes` (body unused, hidden) |
 | scene | Scene plan (`body`) + Prose; Style notes and preset mode | `cards.body` + `scene_prose` table; `fields.styleNotes`, `fields.stylePresetMode` (§15) |
-| character | Notes, including a `## Voice` section with `### Dialogue` and `### Interior` | `cards.body` (parsed for style, §15) |
+| character / group | Markdown profile sections, including a `## Voice` section with `### Dialogue` and `### Interior` | `cards.body` (parsed for style, §15) |
 | style | Voice or preset guidance | `cards.body` |
 | beat, subtype `trap-and-escape` | The corner, Exits that fail, The unexpected way out | `fields.corner`, `fields.fails`, `fields.way` |
 | beat, other subtypes | What happens (`body`) | `cards.body` |
+
+Character and group facets are optional `##` sections. Aliases resolve to registry keys and custom headings match by normalized text. The intro and personal facets stay on the original card. The raw note and profile editor share the same Markdown body.
 
 Changing a beat's subtype away from `trap-and-escape` keeps its `fields` (hidden, restored if switched back).
 
@@ -199,6 +201,7 @@ A directed, labelled connection between two cards. Labels are free text. Some la
 | `uses` | beat → object | Shown as a tag on the beat |
 | `arc of` | arc → character | Arc ownership |
 | `between` | relationship → character (×2) | Relationship members |
+| `member of` | character or group → group | Live shared facets from direct groups and their ancestors |
 | `uses_style` | chapter or scene → style preset | The preset that styles it (§15) |
 | `because of` | beat or scene → backstory cause: a whole plot, a backstory scene, beat or turning point beat, or an event | "This happens because of X"; a line into the backstory region on the lane grid (§5.10) |
 | `touches` | beat → another lane's card | A ghost marker on that lane at the beat's column (§5.10) |
@@ -206,11 +209,11 @@ A directed, labelled connection between two cards. Labels are free text. Some la
 
 `THREAD_LABELS = [opens, advances, resolves, explores]`, `CAST_LABELS = [POV, present, set in, features]`, `LANE_LINK_LABELS = [because of, touches]` (`src/lib/lanes.ts`). Lane membership is not a link; it lives in `beat_placements` (§3.1).
 
-Database constraints: a scene has at most one `POV` link and it must target a character; a chapter or scene has at most one `uses_style` link and it must target a `style`/`preset` card. A trigger rejects invalid `POV` and `uses_style` links.
+Database constraints: a scene has at most one `POV` link and it must target a character; a chapter or scene has at most one `uses_style` link and it must target a `style`/`preset` card. Triggers reject invalid `POV`, `uses_style`, and `member of` links, including membership cycles. Direct memberships have priority over ancestors, with writer order breaking ties among direct groups. Card fields hold membership notes, priority, stances, and break reasons. A competing lower-priority source stays unresolved until it has an explicit stance.
 
 ### 2.6 Suggestions
 
-Proposed changes from the AI. Actions: `create_card`, `update_card`, `add_link`, `set_link` (replaces a single-valued `POV` or `uses_style` link), `flag_issue`. Each carries a short `what` (headline), `why` (reason), optional `preview` text, and a payload. Lifecycle: `pending → accepted | rejected | stale` (§8.6).
+Proposed changes from the AI. Actions: `create_card`, `update_card`, `add_link`, `set_link` (replaces a single-valued `POV` or `uses_style` link), `flag_issue`. Each carries a short `what` (headline), `why` (reason), optional `preview` text, and a payload. Inline ideas use `origin=inline` and reuse `update_card`. Lifecycle is `pending → accepted | rejected | stale | superseded` (§8.6).
 
 ### 2.7 Chats and messages
 
@@ -359,11 +362,12 @@ Keep `fts` in sync with triggers or in the repository layer on every write to `c
 `schema.sql` holds the tables above plus `llm_requests`. Everything else is added by idempotent migrations in `db/index.ts`, `db/subplot-schema.ts`, `db/plot-migration.ts`, and `db/lane-schema.ts`, which run on every boot (`CREATE … IF NOT EXISTS`, and `ALTER TABLE … ADD COLUMN` only when the column is missing).
 
 ```sql
--- Provider call log, shown in Settings → LLM request log (last 200)
+-- Provider call log, shown in Settings → Request Log (last 200)
 CREATE TABLE llm_requests (
   id TEXT PRIMARY KEY, provider TEXT NOT NULL, model TEXT NOT NULL,
   started_at INTEGER NOT NULL, latency_ms INTEGER NOT NULL,
-  tokens_in INTEGER, tokens_out INTEGER, status TEXT NOT NULL
+  tokens_in INTEGER, tokens_out INTEGER, status TEXT NOT NULL,
+  input_cost_usd REAL, output_cost_usd REAL
 );
 
 -- Extra turn columns
@@ -565,7 +569,7 @@ Scenes have **Plan** / **Prose** tabs. The Prose tab shows a style summary chip 
 
 Body by type:
 
-- **Premise / Outline / Character / Group / Relationship / Arc / Setting / Rule / Object / Event / Plot / Secret / Theme / Question**: **Notes** block with the `body` textarea and AI chips:
+- **Premise / Outline / Relationship / Arc / Setting / Rule / Object / Event / Plot / Secret / Theme / Question**: **Notes** block with the `body` textarea and AI chips:
   - premise: *Expand to a paragraph*
   - outline: *Expand this*
   - character: *Flesh out backstory*, *Want vs. need*
@@ -574,6 +578,7 @@ Body by type:
   - others: *Flesh out*
   - all: *Suggest links*
   - For plot/secret/theme/question, an extra block **Where it shows up**: every scene/chapter linking to it with its thread label and chapter.
+- **Character / Group**: profile sections, available fields grouped by category, a raw Markdown editor, group priority and membership notes, live source rows, stances and break reasons, and a member list on groups.
 - **Chapter**:
   - **Chapter plan** block: *Purpose: what this chapter does*, *Opens on: the hook that pulls readers in*, *Closes on: the hook that makes them turn the page*. Chips: *Sharpen the hooks*, *Brainstorm scenes*, *Suggest threads*.
   - **Chapter notes**: planning text (`body`); manuscript text belongs in scene prose.
@@ -632,7 +637,7 @@ A full page with **← Back to Reefnote** (returns to the novel it was opened fr
   - **Test connection** ("Connected. Both models respond." or the provider's error), **Cancel**, **Save settings**.
 - **AI prompts**: a selector over every prompt (shared writing instructions, conversation without card context, card structuring, continuity summaries, JSON instructions, connection test, and one per writing action), marked "· Modified" when changed. **View default instructions** shows the built-in text. **Save prompt**, **Reset this prompt**, **Reset all prompts**. Saved prompts persist in `settings` and apply to future requests.
 - **Style library** (§15.4).
-- **LLM request log**: the latest 200 provider calls (writing, structuring, summaries, tests) with time, provider, model, input and output tokens, latency, and status. **Refresh log**.
+- **Request Log** shows the latest 200 provider calls with time, provider, model, token counts, latency, and status. Supported Gemini requests also show estimated input, output, and total costs at standard paid USD rates.
 
 ### 5.9 Mobile
 
@@ -730,9 +735,22 @@ DELETE /api/novels/:id/pins/:messageId         → unpin
 ```
 GET    /api/novels/:id/suggestions?scope=…&cardId=…&status=pending
 POST   /api/novels/:id/suggestions/generate {scope, instruction?}  → "Suggest cards" from the whole active chat → {suggestions}
-POST   /api/suggestions/:id/accept {edits?, force?, previewRev?, replaceEdited?}  → applies (§8.6)
+POST   /api/suggestions/:id/accept {edits?, force?, previewRev?, replaceEdited?, mode?, stanceWhy?, fix?}  → applies (§8.6)
 POST   /api/suggestions/:id/reject             → marks rejected, records rejection fingerprint
 POST   /api/suggestions/accept-batch {ids:[]}  → {results:[{id, …changed} | {id, error, status}]}
+```
+
+### Profiles and field suggestions
+
+```
+GET    /api/cards/:id/profile
+PUT    /api/cards/:id/groups {order, baseRev}
+PUT    /api/cards/:id/membership/:groupId {note, baseRev}
+PUT    /api/cards/:id/stance {facet, groupId, stance, why?, baseRev}
+PUT    /api/cards/:id/sections {operation, baseRev, …}
+POST   /api/cards/:id/sections/:facet/copy-from/:groupId {baseRev}
+GET    /api/cards/:id/suggest-field?field=…
+POST   /api/cards/:id/suggest-field {field, steer?, more?} → NDJSON preview, done, or error events
 ```
 
 ### Checks and settings
@@ -845,6 +863,8 @@ Links: brother of → Daniel Blacksmith; drives → The smuggler's debt
 
 Card ids are included so pass 2 can reference existing cards precisely.
 
+Full character context includes group paths, stances and break reasons when applicable. Group source text is packed once per card through the usual context budget.
+
 ### 7.2 Standard items
 
 | Item | Definition |
@@ -853,6 +873,7 @@ Card ids are included so pass 2 can reference existing cards precisely.
 | `ancestors` | Parent chain (beat → scene → chapter), `full` for parent, `digest` above |
 | `children` | Direct children, `digest` (or `full` for beats under a scene) |
 | `linked` | Cards linked to self in either direction, `full` |
+| `groups_of` | Group cards for the scoped or on-stage characters, deduped by card id and prioritized by distance and POV |
 | `linked2` | Cards linked to `linked` (second hop), `ref` |
 | `section_cards` | All top-level cards in the scope's section, `digest` |
 | `cast_of_scene` | CAST_LABELS links of the scene, `full` |
@@ -874,6 +895,7 @@ Priorities: P0 = always included (truncate only as last resort), P1 = high, P2 =
 
 | Flow | P0 | P1 | P2 | P3 |
 |---|---|---|---|---|
+| `field_suggest` | self and targeted field request | groups_of, linked, ancestors, premise | rules, outline, other characters as references | — |
 | `capture` (section chat, free text) | user_message, premise | section_cards, thread | rules, outline | rejections |
 | `brainstorm` (section or card chat) | user_message, self or section_cards, premise | linked, thread | rules, outline, threads_of | rejections |
 | `flesh` / `expand` / `wantneed` / `hooks` | self | linked, ancestors, premise | rules, outline, thread | linked2, rejections |
@@ -889,6 +911,8 @@ Priorities: P0 = always included (truncate only as last resort), P1 = high, P2 =
 | `check` (scene) | self prose (chunked, §9.4), cast_of_scene, linked, rules | ancestors, story_so_far | — | — |
 | `check` (chapter) | each scene in turn as above (map), then reduce | — | — | — |
 | `ask` (read-only) | user_message, retrieval results (§7.7) | section/overview digests | — | — |
+
+`flesh`, `wantneed` and `voice_draft` also use `groups_of` at P1. `draft`, `dialogue` and `check` use it at P2. Chapter drafting inherits the per-scene draft recipe.
 
 ### 7.4 Digests
 
@@ -972,6 +996,8 @@ Free-text messages in a scope: in a section → `capture`/`brainstorm`; on a car
 
 **`set_link`** suggestions (from `who`, `capture`, `card_chat`, and `style_presets`) replace a scene's single `POV` link or a chapter/scene's `uses_style` link. They go stale if the target card changed, like `replace` updates. A preset plus its assignments is one atomic suggestion; if an assignment target changed, the writer must review it again.
 
+`field_suggest` streams options for a single field. It parses numbered Markdown options and their Kind and Why metadata, then stores them for writer review without a structuring call.
+
 ### 8.3 Link candidates (no blind text matching)
 
 For `links` and `who`, the server prepares a **candidate list** before calling the model:
@@ -1049,6 +1075,8 @@ Rules enforced in code, not trusted to the model:
 - **Preview.** `preview` = first 600 chars of the referenced text (UI shows a scrollable box; full text applies on accept).
 - **base_rev.** For update/flag on existing cards, store the target's current `rev`.
 
+Targets such as `section:beliefs` refer to a heading or an alias in a profile body. Repeated headings use a numbered occurrence. Inline suggestions also support chapter fields, scene plans and subplot scene purpose.
+
 ### 8.6 Applying suggestions
 
 `POST /suggestions/:id/accept` runs in a single SQLite transaction:
@@ -1068,6 +1096,8 @@ Rules enforced in code, not trusted to the model:
    - If the user passed `edits` (edited preview text), use the edited text.
 5. Bump `rev`, update `fts`, mark suggestion `accepted`, schedule digest refresh.
 6. Return the changed entities so the client updates in place.
+
+Inline acceptance checks the field snapshot captured before generation. It writes the chosen text and any break stance in one version, and supersedes the other pending options in that batch. Superseded options add no rejection fingerprint.
 
 **Reject** (`It's intentional` / `Dismiss`): mark `rejected`, insert fingerprint into `rejections`.
 
@@ -1182,6 +1212,9 @@ Run after every accepted change (debounced 2s) and on `POST /checks/run`. They c
 
 | Check | Rule | Flag text |
 |---|---|---|
+| Group norms differ | A lower-priority group supplies a different norm with no explicit stance | “Groups differ on …” |
+| Break reason missing | A deliberate break has no reason | “Why does … break from …?” |
+| Empty group | A group has members and no shared traits | “Has members but no shared traits yet” |
 | Setup without payoff | beat subtype `setup` with no outgoing or incoming `pays off` link | "Setup has no payoff" |
 | Payoff without setup | beat subtype `payoff` with no `pays off` link | "Payoff has no setup" |
 | Subplot goes quiet | a plot with thread links whose chapter indices have a gap ≥ 2 chapters, or opened but never `resolves` once the last chapter exists | "Subplot goes quiet" / "Subplot never resolves" |
@@ -1268,6 +1301,8 @@ For a scene in a chapter (`resolveStyle` in `style/resolve.ts`), layers are coll
 4. `scene_notes`: the scene's style notes.
 5. `pov_interior`: the POV character's `### Interior` voice. It colours diction, perception, and emotion but never changes narrative person or tense.
 6. `dialogue_voice`: the `### Dialogue` voice of every on-stage character (POV, `present`, or an `on_stage` element card in subplot mode), used only for that character's dialogue.
+
+7. `group_dialogue`: shared dialogue for a named speaker, or a note about that speaker’s deliberate break from a group’s voice.
 
 Beats resolve through their scene; chapters resolve without the scene layers. With **Send only current card**, only the open card's own style notes are used. Empty layers are skipped. Every layer records its source card id, title, and `rev`.
 

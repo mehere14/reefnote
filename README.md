@@ -9,6 +9,7 @@ The co-writer only **proposes** changes. Every suggestion is reviewed, and can b
 ## Features
 
 - **Story cards.** Premise, outline, characters, character arcs, world and rules, grand plot and subplots, and chapters, all cross-linked with aliases and "appears in" tracking.
+- **Character profiles.** [Characters and groups](docs/characters-and-groups.md) share live traits through membership. Edit Markdown sections, define where a character breaks from a group, and review AI ideas beside the field.
 - **Chapter, scene, and beat workspace.** Plan and Prose tabs per scene, reordering, scene splitting, a reader view, and full edit history with restore.
 - **Plot-first development.** [Subplot mode](docs/subplot-mode.md) lets you develop a plot from premise to turning points to scenes, with rolling summaries, card extraction proposals, ripple checks, and atomic rollback.
 - **Lane grid.** The [lane grid](docs/lane-view.md) shows every thread you follow (plots, characters, groups, questions) as a row across story time. Place beats and turning points, drag them between columns and lanes, group beats from different lanes into one collision scene, and keep backstory to the left of chapter 1.
