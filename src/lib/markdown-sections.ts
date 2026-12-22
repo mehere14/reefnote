@@ -1,4 +1,4 @@
-import {facetInfo,facetKey,facets} from './facets';
+import {facetInfo,facetKey,facets,normalizeHeading} from './facets';
 
 export function markdownHeadings(text:string) {
  const headings:{start:number;bodyStart:number;level:number;heading:string}[]=[];
@@ -53,21 +53,58 @@ export function getSection(body:string,key:string,occurrence=1){
  return findSection(body,key,occurrence)?.text??'';
 }
 export function appendText(before:string,text:string){return before&&text?before+'\n\n'+text:before+text;}
+/** Each written line with the heading directly above it, so equal lines under different headings stay distinct. */
+function writtenLines(text:string){
+ const headings=new Map(markdownHeadings(text).map(h=>[h.start,h]));
+ let offset=0,under='';
+ return (text.match(/[^\n]*\n|[^\n]+$/g)||[]).map(raw=>{
+  const heading=headings.get(offset);
+  offset+=raw.length;
+  if(heading)under=heading.heading;
+  return {raw:raw.replace(/\r?\n$/,''),text:raw.trim(),heading,under};
+ });
+}
+const lineKey=(line:{under:string;text:string})=>normalizeHeading(line.under)+'\n'+line.text;
+/** Text outside every ## section. */
+function looseText(body:string){
+ let loose=body;
+ for(const section of bodySections(body).reverse())loose=loose.slice(0,section.start)+loose.slice(section.end);
+ return loose;
+}
+/** Every written line of a card body, labelled with its section. */
+export function bodyFacts(body:string){
+ return [{key:'',heading:'',text:looseText(body)},...bodySections(body)].flatMap(section=>writtenLines(section.text)
+  .filter(line=>line.text&&!line.heading).map(line=>({key:section.key+'\n'+lineKey(line),section:[section.heading,line.under].filter(Boolean).join(' / '),text:line.text})));
+}
+/** Add the lines of one text that another lacks, keeping each under the subheading it came from. */
+function mergeText(target:string,source:string){
+ const known=new Set(writtenLines(target).filter(line=>!line.heading).map(lineKey));
+ const extra:{lead:string[];rest:string[]}={lead:[],rest:[]};
+ let pending:ReturnType<typeof writtenLines>=[];
+ for(const line of writtenLines(source)){
+  if(line.heading){pending=[...pending.filter(p=>p.heading!.level<line.heading!.level),line];continue}
+  if(line.text&&known.has(lineKey(line)))continue;
+  if(line.text&&pending.length){extra.rest.push(...pending.flatMap(p=>['',p.raw,'']));pending=[]}
+  (line.under?extra.rest:extra.lead).push(line.raw);
+ }
+ const tidy=(lines:string[])=>lines.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+ const lead=tidy(extra.lead),rest=tidy(extra.rest);
+ let result=target;
+ if(lead){
+  // A line without a subheading must not land beneath the last one.
+  const at=markdownHeadings(target)[0]?.start??target.length;
+  result=appendText(target.slice(0,at).trimEnd(),lead)+(at<target.length?'\n\n':'')+target.slice(at);
+ }
+ return rest?appendText(result.trimEnd(),rest):result;
+}
 /** Combine two card bodies. Unique lines stay under the heading they came from. */
 export function mergeBodies(target:string,source:string){
- const unique=(text:string,existing:string)=>{
-  const known=new Set(existing.split(/\r?\n/).map(line=>line.trim()));
-  return text.split(/\r?\n/).filter(line=>!line.trim()||!known.has(line.trim())).join('\n').replace(/\n{3,}/g,'\n\n').trim();
- };
- const sections=bodySections(source);
- let loose=source;
- for(const section of [...sections].reverse())loose=loose.slice(0,section.start)+loose.slice(section.end);
  const first=bodySections(target)[0]?.start??target.length;
- const lead=target.slice(0,first),extra=unique(loose,lead);
- let result=extra?appendText(lead.trimEnd(),extra)+(first<target.length?'\n\n':'')+target.slice(first):target;
- for(const section of sections){
-  const text=unique(section.text,getSection(result,section.key));
-  if(text)result=setSection(result,section.key,text,'append',1,section.heading);
+ const lead=target.slice(0,first),merged=mergeText(lead,looseText(source));
+ let result=merged===lead?target:merged.trimEnd()+(first<target.length?'\n\n':'')+target.slice(first);
+ for(const section of bodySections(source)){
+  const existing=getSection(result,section.key),text=mergeText(existing,section.text);
+  if(text!==existing)result=setSection(result,section.key,text,'replace',1,section.heading);
  }
  return result;
 }

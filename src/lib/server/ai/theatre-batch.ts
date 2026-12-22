@@ -6,12 +6,12 @@ import {rebuildMentions} from '../subplots/indexing';
 import {confirmChanges} from './theatre-approval';
 import {withoutJobs} from '../queue';
 import {rememberApproval,reopenApproval} from './theatre-memory';
-import {mergeBodies} from '../../markdown-sections';
+import {cardMerge} from './theatre-merge';
 
 db.exec('CREATE TABLE IF NOT EXISTS theatre_batches(id TEXT PRIMARY KEY, novel TEXT, changes TEXT, restored INTEGER DEFAULT 0)');
 const shape=z.object({branch:z.literal('main'),action:z.enum(['preview','apply','restore']),
  items:z.array(z.object({id:z.string(),edits:z.string().optional()})).max(100).default([]),
- remove:z.string().optional(),into:z.string().optional(),token:z.string().optional(),confirmed:z.boolean().optional()}).strict();
+ remove:z.string().optional(),into:z.string().optional(),resolve:z.record(z.string(),z.enum(['kept','removed','both'])).optional(),token:z.string().optional(),confirmed:z.boolean().optional()}).strict();
 type Request=z.infer<typeof shape>;
 function stop(message:string):never{throw new CoreError(409,message)}
 function snapshot(n:string){
@@ -19,7 +19,7 @@ function snapshot(n:string){
  const links=db.prepare('SELECT * FROM links WHERE novel_id=? ORDER BY id').all(n) as any[];
  return {cards:Object.fromEntries(cards.map(c=>[c.id,c])),links};
 }
-function safeLeaf(n:string,id:string){
+export function safeLeaf(n:string,id:string){
  const c=getCard(id);
  if(c.novel_id!==n||!['object','setting','character','rule','event','relationship','secret','theme','question'].includes(c.type))stop('Choose a standalone story card.');
  const refs=db.prepare(`SELECT m.name AS t,f."from" AS col FROM sqlite_master m,pragma_foreign_key_list(m.name) f
@@ -42,7 +42,7 @@ function run(n:string,op:Request){
   if(row.action==='update_card'&&(!p.field||p.field==='prose'||['plot','beat','style'].includes(before.cards[row.target_card_id].type)))stop('Review this change in Studio.');
   return {...row,p};
  });
- const token=createHash('sha256').update(JSON.stringify([before,rows,op.items,op.remove,op.into])).digest('hex');
+ const token=createHash('sha256').update(JSON.stringify([before,rows,op.items,op.remove,op.into,op.resolve])).digest('hex');
  if(op.action==='apply'&&op.token!==token)stop('The book or selection changed. Preview again.');
  const outcomes=[];
  for(const [i,row] of rows.entries()){
@@ -57,7 +57,7 @@ function run(n:string,op:Request){
   if(op.action==='apply')rememberApproval(n,row,row.action==='add_link'?'':String(op.items[i].edits??row.p.text??row.p.body??'').slice(0,1000),receipt.target);
   outcomes.push({id:row.id,status:'verified',target:receipt.target});
  }
- let removed;
+ let removed,merge;
  if(op.remove){
   const c=safeLeaf(n,op.remove);
   const links=affected(before.links,[c.id]);
@@ -65,12 +65,11 @@ function run(n:string,op:Request){
   if(op.into){
    const target=getCard(op.into);
    if(target.novel_id!==n||target.id===c.id||target.type!==c.type)stop('Choose a different card of the same kind.');
-   const fields={...target.fields};
-   for(const [k,v] of Object.entries(c.fields)){
-    if(k in fields&&fields[k]!==v)stop('Resolve conflicting field '+k+' first.');
-    fields[k]=v;
-   }
-   updateCard(target.id,{fields,aliases:[...new Set([...target.aliases,...c.aliases,c.title])],body:mergeBodies(target.body,c.body)});
+   const result=cardMerge(target,c,op.resolve);
+   if(result.conflicts.length)stop('Both cards fill in '+result.conflicts.map(x=>x.field).join(', ')+' differently. Choose what to keep first.');
+   if(result.missing.length)stop('The merged card would lose “'+result.missing[0].text.slice(0,120)+'”. Nothing was changed.');
+   updateCard(target.id,{fields:result.fields,aliases:result.aliases,body:result.body});
+   merge={from:c.title,into:target.title,added:result.onlyRemoved,dropped:result.dropped};
   }
   for(const l of links){
    removeLink(l.id);
@@ -80,7 +79,10 @@ function run(n:string,op:Request){
    }
   }
   removed={card:db.prepare('SELECT * FROM cards WHERE id=?').get(c.id),versions:db.prepare('SELECT *,hex(snapshot) AS bytes FROM versions WHERE card_id=?').all(c.id).map((v:any)=>({...v,snapshot:undefined}))};
+  const named=db.prepare('SELECT DISTINCT element_id FROM mentions WHERE card_id=?').pluck().all(c.id) as string[];
   db.prepare('DELETE FROM cards WHERE novel_id=? AND id=?').run(n,c.id);
+  // Scenes that used the old name now refer to the merged card.
+  for(const scene of named)rebuildMentions(scene);
  }
  const after=snapshot(n);
  const ids=[...new Set([...Object.keys(before.cards),...Object.keys(after.cards)])].filter(id=>before.cards[id]?.rev!==after.cards[id]?.rev);
@@ -89,7 +91,7 @@ function run(n:string,op:Request){
  const names=(links:any[],book:typeof before)=>links.map(l=>book.cards[l.from_id].title+' → '+l.label+' → '+book.cards[l.to_id].title);
  const batch=randomUUID();
  if(op.action==='apply')db.prepare('INSERT INTO theatre_batches(id,novel,changes) VALUES(?,?,?)').run(batch,n,JSON.stringify({changes,old,next,removed,outcomes}));
- return {changes,linksBefore:names(old,before),linksAfter:names(next,after),token,batch,outcomes};
+ return {changes,linksBefore:names(old,before),linksAfter:names(next,after),token,batch,outcomes,merge};
 }
 function restore(n:string,op:Request){
  const row=db.prepare('SELECT changes FROM theatre_batches WHERE novel=? AND id=? AND restored=0').get(n,op.token) as any;
