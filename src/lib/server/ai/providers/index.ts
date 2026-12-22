@@ -1,4 +1,4 @@
-import {isNeon,neonDraftOutput} from '../../../model-context';
+import {isNeon,neonDraftOutput,thinkingRoom} from '../../../model-context';
 import {getPrompt} from '../prompts';
 import db from '../../db';
 import {ulid} from 'ulid';
@@ -18,7 +18,7 @@ export function draftOutput(c:Config,defaultLimit=8192){
  };
 }
 class DraftOutputLimit extends Error {}
-export function providerError(e:any){if(e instanceof DraftOutputLimit)return e.message;const text=String(e?.message||e);if(/401|403|api.?key|unauthorized/i.test(text))return 'The provider rejected the API key. Check it in Settings.';if(/429|rate.?limit/i.test(text))return 'The provider is rate-limiting requests. Try again in a minute.';if(/context|token.*limit/i.test(text))return 'The request exceeds the model context window.';if(/fetch|network|ENOTFOUND|ECONN/i.test(text))return "Couldn't reach the provider.";return text;}
+export function providerError(e:any){if(e instanceof DraftOutputLimit)return e.message;const text=String(e?.message||e);if(/401|403|api.?key|unauthorized/i.test(text))return 'The provider rejected the API key. Check it in Settings.';if(/spend(ing)? cap|insufficient_quota|billing/i.test(text))return 'Your AI provider account has reached its spending limit. Raise the limit with the provider, or wait for it to reset.';if(/429|rate.?limit/i.test(text))return 'The provider is rate-limiting requests. Try again in a minute.';if(/context|token.*limit/i.test(text))return 'The request exceeds the model context window.';if(/fetch|network|ENOTFOUND|ECONN/i.test(text))return "Couldn't reach the provider.";return text;}
 export function createProvider(config:Config):Provider{
  const kind=config.provider;
  const defaults:Record<string,string>={openai:'https://api.openai.com/v1',openrouter:'https://openrouter.ai/api/v1',anthropic:'https://api.anthropic.com/v1',google:'https://generativelanguage.googleapis.com/v1beta',ollama:'http://127.0.0.1:11434'};
@@ -49,7 +49,7 @@ export function createProvider(config:Config):Provider{
   let path='/chat/completions';let body:any={model:o.model,messages:[{role:'system',content:o.system},...o.messages.map(m=>({role:m.role,content:m.images?.length?[{type:'text',text:m.content},...m.images.map(i=>({type:'image_url',image_url:{url:`data:${i.mime};base64,${i.data}`}}))]:m.content}))],max_tokens:o.maxTokens,temperature:o.temperature,stream:true};
   if(kind==='openai'&&/^(o[134](?:-|$)|gpt-5(?:\.|-|$))/.test(o.model)){delete body.max_tokens;delete body.temperature;body.max_completion_tokens=o.maxTokens;}
   if(kind==='anthropic'){path='/messages';body={model:o.model,system:o.system,messages:o.messages.map(m=>({role:m.role,content:m.images?.length?[...m.images.map(i=>({type:'image',source:{type:'base64',media_type:i.mime,data:i.data}})),{type:'text',text:m.content}]:m.content})),max_tokens:o.maxTokens,temperature:Math.min(1,o.temperature),stream:true};}
-  if(kind==='google'){path=`/models/${encodeURIComponent(o.model.replace(/^models\//,''))}:streamGenerateContent?alt=sse`;body={systemInstruction:{parts:[{text:o.system}]},contents:o.messages.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content},...(m.images||[]).map(i=>({inline_data:{mime_type:i.mime,data:i.data}}))]})),generationConfig:{maxOutputTokens:o.maxTokens,temperature:o.temperature}};
+  if(kind==='google'){path=`/models/${encodeURIComponent(o.model.replace(/^models\//,''))}:streamGenerateContent?alt=sse`;body={systemInstruction:{parts:[{text:o.system}]},contents:o.messages.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content},...(m.images||[]).map(i=>({inline_data:{mime_type:i.mime,data:i.data}}))]})),generationConfig:{maxOutputTokens:o.maxTokens+(o.thinkingLevel?0:thinkingRoom(o.model)),temperature:o.temperature}};
    if(o.thinkingLevel)body.generationConfig.thinkingConfig={thinkingLevel:o.thinkingLevel};
   }
   if(!['anthropic','google'].includes(kind))body.stream_options={include_usage:true};

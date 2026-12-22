@@ -2,7 +2,7 @@ import {z} from 'zod';
 import db from '../db';
 import {CoreError} from '../core';
 import {enqueue,registerJob} from '../queue';
-import type {Provider} from './providers';
+import {providerError,type Provider} from './providers';
 import {getPrompt} from './prompts';
 
 /** Shared by Theatre work that reads a whole book in the background and cites what it finds. */
@@ -37,7 +37,7 @@ export function backgroundReading<S extends {error?:string},R extends {id:string
    more=await step(row,state,AbortSignal.any([control.signal,AbortSignal.timeout(240000)]));
    delete state.error;
   }catch(error){
-   state.error=error instanceof CoreError?error.message:'The Co-writer could not finish this step. Completed reading is saved.';
+   state.error=error instanceof CoreError?error.message:/^\d{3}: /.test((error as Error)?.message||'')?providerError(error)+' Completed reading is saved.':'The Co-writer could not finish this step. Completed reading is saved.';
   }finally{if(controllers.get(id)===control)controllers.delete(id)}
   const saved=db.prepare(`UPDATE ${table} SET status=?,state=?,updated=?,rev=rev+1 WHERE id=? AND rev=? AND status='running'`)
    .run(state.error?'failed':more?'queued':'ready',JSON.stringify(state),Date.now(),id,row.rev).changes;

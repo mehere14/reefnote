@@ -7,6 +7,8 @@ export const modelWindow=(model:string)=>contextWindows[modelId(model)]||32000;
 export const neonBudget=900_000;
 // Neon counts thinking and visible prose against the same synchronous output ceiling.
 export const neonDraftOutput=65_536;
+/** Gemini 2.5 and later spend the same output allowance on thinking. Room for that goes on top of the reply. */
+export const thinkingRoom=(model:string)=>/^(gemini-(1|2\.0)|gemma)/.test(modelId(model))||!modelId(model).startsWith('gemini-')?0:16_384;
 export const isNeon=(model:string)=>modelId(model)==='gemini-4-neon';
 export function contextBudget(c:{modelWrite:string;contextWindow?:number;budget?:number},scale=1){
  const window=c.contextWindow||modelWindow(c.modelWrite);

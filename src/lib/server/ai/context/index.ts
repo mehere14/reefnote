@@ -1,4 +1,4 @@
-import {checkDraftBudget,draftContinuity,type ChapterRun} from './continuity';
+import {checkDraftBudget,draftContinuity,needsSummary,summary,type ChapterRun} from './continuity';
 import {chapterPlan} from '../../lanes/chapters';
 import {groupGraph} from '../../groups/resolve';
 import {contextGroups,profileSummary,sceneCharacters,isGroupField} from '../../groups/context';
@@ -167,14 +167,14 @@ function assembleBase(novel:string,scope:string,flow:string,user:string,c:Config
  const manifest:Array<{card_id:string;form:string;tokens:number;reason?:string}>=[],pieces:string[]=[];let used=0;
  const seen=new Set<string>(roots);
  const proseExcerpt=(id:string,tail=false,size=5400)=>{const row=db.prepare(tail?'SELECT substr(text,max(1,length(text)-?+1)) excerpt FROM scene_prose WHERE scene_id=?':'SELECT substr(text,1,?) excerpt FROM scene_prose WHERE scene_id=?').get(size,id) as any;return row?.excerpt||'';};
- function fallback(card:any){if(card.type==='chapter')return cards.filter(x=>x.parent_id===card.id&&x.type==='scene').map(s=>s.title+': '+(s.digest_rev>=s.rev&&s.digest?s.digest:s.body.slice(0,430)+' '+proseExcerpt(s.id,false,430))).join('\n').slice(0,1600);return card.body.slice(0,430)+'\n'+JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(card.fields)).filter(([key])=>!isGroupField(key)))).slice(0,250);}
+ function fallback(card:any){if(card.type==='chapter')return cards.filter(x=>x.parent_id===card.id&&x.type==='scene').map(s=>s.title+': '+(summary(s)||s.body.slice(0,430)+' '+proseExcerpt(s.id,false,430))).join('\n').slice(0,1600);return card.body.slice(0,430)+'\n'+JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(card.fields)).filter(([key])=>!isGroupField(key)))).slice(0,250);}
  function forms(card:any,preferred='full'){
   const heading=`=== ${card.type.toUpperCase()}: ${card.title} (${card.subtype}) [id:${card.id}] ===\n`;
   const related=links.filter(l=>l.from_id===card.id||l.to_id===card.id).map(l=>`${l.label} → ${byId.get(l.from_id===card.id?l.to_id:l.from_id)?.title||''}`).join('; ');
   const profile=groupContext&&card.type==='character'?profileSummary(groupContext,card.id):'';
   const full=heading+`Also called: ${JSON.parse(card.aliases).join(', ')}\n`+card.body+'\n'+Object.entries(JSON.parse(card.fields)).filter(([key])=>!isGroupField(key)).map(([k,v])=>`${k}: ${v}`).join('\n')+'\nLinks: '+related+(profile?'\n'+profile:'');
-  const digest=heading+(card.digest_rev>=card.rev&&card.digest?card.digest:fallback(card));
-  if(card.digest_rev<card.rev)enqueue('digest',`digest:${card.id}`,{cardId:card.id},30000);
+  const digest=heading+(summary(card)||fallback(card));
+  if(needsSummary(card))enqueue('digest',`digest:${card.id}`,{cardId:card.id},30000);
   return preferred==='ref'?[{form:'ref',text:heading}]:preferred==='digest'?[{form:'digest',text:digest},{form:'ref',text:heading}]:[{form:'full',text:full},{form:'digest',text:digest},{form:'ref',text:heading}];
  }
  const cardItems=(cs:any[],form='full'):Item[]=>cs.filter(Boolean).map(card=>({card,form}));

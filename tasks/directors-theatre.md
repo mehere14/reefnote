@@ -6,7 +6,9 @@ Each checkbox is both a requirement and a task. W1–W9 refer to the workflow ta
 
 ## Progress log
 
-- **DT-38 completed, DT-39 is next** · Compare alternates, replay from an earlier choice and bring selected discoveries into the book with a preview, conflict choices and undo.
+- **DT-39 started, not complete** · Real provider, isolated copy of The Salt Clock only. A grounded question, an invented custom with a dramatized encounter, and “keep the custom, leave the event for later” worked and changed nothing without approval. Stopped when the provider account reached its monthly spending cap. Still to run: approving that card, revisiting, drafting, alternates, trace, pass, research, and the detective who must learn a clue before acting.
+- **Fixed from that session** · Gemini’s thinking used up small output limits, so card summaries were saved after a few words and then stood in for whole cards. Thinking now has its own room, cut-off summaries are never saved, broken ones are ignored and replaced, and chapter summaries refresh when a scene changes. Up to three background jobs run at once. A spending limit is named as such. [Tests](../tests/summaries.test.ts).
+- **DT-38 completed** · Compare alternates, replay from an earlier choice and bring selected discoveries into the book with a preview, conflict choices and undo.
 - **DT-37 completed** · Alternate stories keep a frozen copy of the book and a log of what the author kept, in their own tables. The log lets DT-38 replay from an earlier choice.
 - **DT-29 to DT-36 merged. DT-35 stays open** · Built in three parallel branches and tested together. Simulated provider only.
 - **Fixed after merging** · A card that ever had a suggestion could not be merged or deleted in Theatre. Settled suggestions no longer block it, and a restore brings their history back. A pending suggestion must be reviewed first.

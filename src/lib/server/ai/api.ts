@@ -28,6 +28,7 @@ import {libraryList} from '../style/library';
 import {chunkProse} from './tokens';
 import {runChecks} from '../checks';
 import {enqueue,registerJob} from '../queue';
+import {needsSummary,summary,usable} from './context/continuity';
 const json=(data:any,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json'}});
 const streams=new Map<string,{recall?:string,completedIds?:string[],resume?:z.infer<typeof checkpointSchema>,events:Array<{event:string,data:any}>,listeners:Set<(e:{event:string,data:any})=>void>,abort:AbortController,started:boolean}>();
 // Database statuses survive a restart; generation streams do not.
@@ -154,7 +155,28 @@ await Promise.all(Array.from({length:Math.min(3,passages.length)},()=>worker()))
 if(rehearsal&&!text.replace(/^\s*## Draft\s*/i,'').trim())throw new Error('The provider returned no scene prose. Try again.');
 db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,turn_id,created_at) VALUES(?,?,?,?,?,?,?)').run(ulid(),t.novel_id,t.scope,'assistant',text,id,Date.now());let suggestions:any[]=[];if(!planning&&!rehearsal&&!revising&&t.include_card_context!==0&&!['scene_draft','ask','earned','recommend_style','capture','card_chat','brainstorm'].includes(t.flow)){db.prepare("UPDATE turns SET status='structuring' WHERE id=?").run(id);event(id,'phase','structuring');const wanted=new Set(context.manifest.map(x=>x.card_id));const compact=context.cards.slice().sort((a,b)=>Number(wanted.has(b.id))-Number(wanted.has(a.id)));let indexBudget=Math.max(1500,Math.floor(context.budget*.3));const index:any[]=[];for(const x of compact){const row={id:x.id,type:x.type,subtype:x.subtype,title:x.title,aliases:JSON.parse(x.aliases)};const cost=Math.ceil(JSON.stringify(row).length/3.6);if(cost>indexBudget)continue;index.push(row);indexBudget-=cost;}try{const out=await convertWriting(provider,{model:c.modelStruct,flow:t.flow,scope:t.scope,text,cards:index,signal:state.abort.signal});suggestions=materialize(t.novel_id,t.scope,t.flow,text,out,id);}catch(e){if(state.abort.signal.aborted)throw e;db.prepare('UPDATE turns SET error=? WHERE id=?').run(providerError(e),id);}}db.prepare("UPDATE turns SET status='done',tokens_out=?,finished_at=? WHERE id=?").run(Math.ceil(text.length/3.6),Date.now(),id);if(suggestions.length)event(id,'suggestions',suggestions);event(id,'done',{turnId:id,error:(db.prepare('SELECT error FROM turns WHERE id=?').get(id) as any).error});}catch(e){const message=state.abort.signal.aborted?'Stopped.':providerError(e);db.prepare("UPDATE turns SET status='error',error=?,finished_at=? WHERE id=?").run(message,Date.now(),id);event(id,'error',{message});}finally{const timer=setTimeout(()=>streams.delete(id),300000);timer.unref?.();}}
 registerJob('checks',({novelId})=>{runChecks(novelId);});
-registerJob('digest',async({cardId})=>{const c=getConfig();if(!c)return;const card=db.prepare('SELECT * FROM cards WHERE id=?').get(cardId) as any;if(!card||card.digest_rev>=card.rev)return;const prose=db.prepare('SELECT text FROM scene_prose WHERE scene_id=?').get(cardId) as any;let content=card.body+'\n'+card.fields;if(card.type==='chapter')content=(db.prepare('SELECT title,digest,body FROM cards WHERE parent_id=? ORDER BY position').all(cardId) as any[]).map(x=>x.title+': '+(x.digest||x.body.slice(0,430))).join('\n');if(prose?.text){const chunks=chunkProse(prose.text);const summaries:string[]=[];for(const chunk of chunks){let summary='';for await(const delta of providerFactory(c).stream({model:c.modelStruct,system:getPrompt('digest'),messages:[{role:'user',content:chunk.text}],maxTokens:220,temperature:0}))summary+=delta;summaries.push(summary);}content+='\n'+summaries.join('\n');}let digest='';for await(const delta of providerFactory(c).stream({model:c.modelStruct,system:getPrompt('digest'),messages:[{role:'user',content:content.slice(0,60000)}],maxTokens:220,temperature:0}))digest+=delta;db.prepare('UPDATE cards SET digest=?,digest_rev=? WHERE id=? AND rev=?').run(digest.split(/\s+/).slice(0,120).join(' '),card.rev,cardId,card.rev);if(card.parent_id)enqueue('digest',`digest:${card.parent_id}`,{cardId:card.parent_id},30000);});
+async function digestOf(c:Config,content:string){
+ let text='';
+ // A summary that was cut off is an error, so it is never saved as if it were whole.
+ for await(const delta of providerFactory(c).stream({model:c.modelStruct,system:getPrompt('digest'),messages:[{role:'user',content}],maxTokens:1000,temperature:0,requireCompleteDraft:true,signal:AbortSignal.timeout(120000)}))text+=delta;
+ text=text.trim();
+ return text&&!/[.!?…]["'”’)*_\]]*$/.test(text)?text+'.':text;
+}
+registerJob('digest',async({cardId})=>{
+ const c=getConfig();
+ if(!c)return;
+ const card=db.prepare('SELECT * FROM cards WHERE id=?').get(cardId) as any;
+ if(!card||!needsSummary(card))return;
+ let content=card.body+'\n'+card.fields;
+ if(card.type==='chapter')content=(db.prepare('SELECT title,digest,digest_rev,rev,body FROM cards WHERE parent_id=? ORDER BY position').all(cardId) as any[]).map(x=>x.title+': '+(summary(x)||x.body.slice(0,430))).join('\n');
+ const prose=db.prepare('SELECT text FROM scene_prose WHERE scene_id=?').get(cardId) as {text:string}|undefined;
+ if(prose?.text)for(const chunk of chunkProse(prose.text))content+='\n'+await digestOf(c,chunk.text);
+ const saved=db.prepare('UPDATE cards SET digest=?,digest_rev=? WHERE id=? AND rev=?').run(usable(await digestOf(c,content.slice(0,60000))),card.rev,cardId,card.rev).changes;
+ if(!saved||!card.parent_id)return;
+ // The chapter itself did not change, but what happens in it did.
+ db.prepare("UPDATE cards SET digest_rev=0 WHERE id=? AND type='chapter'").run(card.parent_id);
+ enqueue('digest',`digest:${card.parent_id}`,{cardId:card.parent_id},30000);
+});
 registerJob('chapterDigest',({chapterId})=>enqueue('digest',`digest:${chapterId}`,{cardId:chapterId},0));
 export async function handleAI(e:any):Promise<Response|null>{reconcileInterruptedTurns();const path=e.url.pathname.replace(/^\/api\//,'').split('/'),method=e.request.method;try{
 if(path[0]==='chapters'&&path[2]==='breakdown'&&method==='POST'){

@@ -1,17 +1,24 @@
 import db from '../../db';
 import {tokens} from '../tokens';
+import {enqueue} from '../../queue';
 
 export type ChapterRun={turn:string; prose:Map<string,string>};
+type Summary={digest:string;digest_rev:number;rev:number};
 type Card={id:string;title:string;parent_id:string;body:string;digest:string;digest_rev:number;rev:number};
 type Entry={card_id:string;form:string;reason:string;tokens:number};
 
-function summary(card:Card){
- const digest=card.digest_rev>=card.rev ? card.digest?.trim() : '';
- // Some legacy digests stop mid-sentence or ask for source text.
- if(!digest || /^(please provide|no context|no (?:text|narrative) was)/i.test(digest))return '';
- if(/^\*+\s*\*?Who/i.test(digest)&&(!/[.!?…]$/.test(digest)||/None specified/i.test(digest)))return '';
- return digest;
+/** Older saved summaries may stop after a few words or ask for source text. Those are not usable. */
+export function usable(text:string|null|undefined){
+ const digest=text?.trim()||'';
+ if(!/[.!?…]["'”’)*_\]]*$/.test(digest))return '';
+ // A lone label such as “**Who:** Petra.” is the start of a longer summary.
+ if(digest.length<40&&/^\W*(who|what|where|when)\b\W*:/i.test(digest))return '';
+ if(/^(please provide|no context|no (?:text|narrative) was)/i.test(digest))return '';
+ return /^\*+\s*\*?Who/i.test(digest)&&/None specified/i.test(digest)?'':digest;
 }
+export const summary=(card:Summary)=>card.digest_rev>=card.rev?usable(card.digest):'';
+/** An empty saved summary means there was nothing worth summarizing. */
+export const needsSummary=(card:Summary)=>card.digest_rev<card.rev||!!card.digest&&!usable(card.digest);
 
 // Required manuscript context is packed separately from optional card references.
 export function draftContinuity(chapters:Card[],scenes:Card[],target:Card,run?:ChapterRun){
@@ -30,7 +37,11 @@ export function draftContinuity(chapters:Card[],scenes:Card[],target:Card,run?:C
    const digest=summary(chapter);
    const notes=digest||[chapter.body,...members.map(scene=>{
     const detail=summary(scene)||scene.body.trim();
-    if(!detail&&!chapter.body.trim()&&saved(scene).trim())throw new Error(`Missing continuity summary for “${scene.title}” in “${chapter.title}”. Add a summary to the scene or chapter notes before drafting.`);
+    if(!detail&&!chapter.body.trim()&&saved(scene).trim()){
+     const preparing=needsSummary(scene);
+     if(preparing)enqueue('digest',`digest:${scene.id}`,{cardId:scene.id},0);
+     throw new Error(`Missing continuity summary for “${scene.title}” in “${chapter.title}”. ${preparing?'It is being prepared now. Try again in a minute, or add':'Add'} a summary to the scene or chapter notes before drafting.`);
+    }
     return scene.title+': '+(detail||'[No scene notes]');
    })].filter(Boolean).join('\n');
    add(chapter,'digest',digest?'Older chapter summary':'Older chapter from scene summaries and notes',
