@@ -8,6 +8,7 @@
  import TheatreMemory from '$lib/components/TheatreMemory.svelte';
  import TheatreTrace from '$lib/components/TheatreTrace.svelte';
  import TheatreCompare from '$lib/components/TheatreCompare.svelte';
+ import TheatreMerge from '$lib/components/TheatreMerge.svelte';
  import TheatreOutline from '$lib/components/TheatreOutline.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
  import {bodySections,sectionTarget} from '$lib/markdown-sections';
@@ -470,9 +471,9 @@
   delete edits[p.id];delete destination[p.id];
   notice='Review the new destination and select it to include it.'
  }
- let removeId='',mergeId='',batchUndo='',review:any;
+ let removeId='',mergeId='',batchUndo='',review:any,resolve:Record<string,'kept'|'removed'|'both'>={};
  function batchInput(){
-  return {branch:'main',items:chosen.map(p=>({id:p.id,edits:edits[p.id]})),remove:removeId||undefined,into:removeId&&mergeId||undefined};
+  return {branch:'main',items:chosen.map(p=>({id:p.id,edits:edits[p.id]})),remove:removeId||undefined,into:removeId&&mergeId||undefined,resolve:removeId&&mergeId?resolve:undefined};
  }
  async function previewBatch(){
   review=await api(path+'/theatre-batch','POST',{...batchInput(),action:'preview'});
@@ -763,14 +764,15 @@
  <p>Review your edits below before confirming.</p>{/if}
  {#if view==='review'}
  <details><summary>Merge or delete a standalone card</summary>
- <select aria-label="Card to remove" bind:value={removeId} on:change={()=>mergeId=''}>
+ <select aria-label="Card to remove" bind:value={removeId} on:change={()=>{mergeId='';resolve={}}}>
  <option value="">No removal</option>
  {#each cards.filter(c=>['object','setting','character','rule','event','relationship','secret','theme','question'].includes(c.type)) as c}<option value={c.id}>{c.title}</option>{/each}
  </select>
  {#if removeId}
- <select aria-label="Merge destination" bind:value={mergeId}><option value="">Delete without merging</option>
+ <select aria-label="Merge destination" bind:value={mergeId} on:change={()=>resolve={}}><option value="">Delete without merging</option>
  {#each cards.filter(c=>c.id!==removeId&&c.type===cards.find(x=>x.id===removeId)?.type) as c}<option value={c.id}>Merge into {c.title}</option>{/each}</select>
  <p>{mergeId?'Merge into '+cardName(mergeId):'Delete'} · {cardName(removeId)}</p>
+ {#if mergeId}<TheatreMerge {novel} remove={removeId} into={mergeId} bind:resolve/>{/if}
  {/if}</details>
  {:else if review}
  {#each review.changes as change}
@@ -780,6 +782,9 @@
  <p>Fields and aliases before · {change.before?.fields} {change.before?.aliases}</p>
  <p>After · {change.after?.fields} {change.after?.aliases}</p>{/if}</section>
  {/each}
+ {#if review.merge}
+ <p>Added from {review.merge.from} · {review.merge.added.map((f:any)=>f.text).join(' · ')||'Nothing extra'}</p>
+ {#if review.merge.dropped.length}<p role="alert">Left out by your choice · {review.merge.dropped.map((f:any)=>f.section+': '+f.text+' ('+f.card+')').join(' · ')}</p>{/if}{/if}
  <p>References before · {review.linksBefore.join(' · ')||'None'}</p>
  <p>After · {review.linksAfter.join(' · ')||'None'}</p>
  {/if}

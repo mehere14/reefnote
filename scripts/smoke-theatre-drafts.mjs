@@ -1,5 +1,5 @@
 import {base} from './test-server.mjs';
-// Compare two versions of a scene, repair the draft and save it, through the real API and a simulated local provider.
+// Compare two versions of a scene, repair the draft and save it, then merge two overlapping cards, through the real API and a simulated local provider.
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -10,6 +10,7 @@ const fixes=[['in the rain.','in the rain. “The clock is seven minutes fast,�
 const repaired=fixes.reduce((text,[a,b])=>text.replace(a,b),draft);
 let offline=false;
 function reply(system,ask){
+ if(system.includes('Two story cards'))return {shared:[{text:'Both keep fast time.',removed:'It runs seven minutes fast',kept:'Always seven minutes ahead'},{text:'Both are silver.',removed:'made of silver',kept:'made of silver'}],conflicts:[]};
  if(system.includes('Repair the revised draft'))return {edits:fixes.map(([find,replace])=>({find,replace}))};
  const has=(where,words)=>ask[where].includes(words)?words:null,knew='she knew the harbourmaster had stopped the clock';
  const words={climbs:'Petra climbed the tower',salt:'She found salt in the gears',bell:'the bell rang'};
@@ -20,7 +21,7 @@ function reply(system,ask){
 const fake=createServer(async(req,res)=>{
  let body='';for await(const part of req)body+=part;
  const {messages=[]}=JSON.parse(body||'{}'),prompt=messages.at(-1)?.content||'';
- if(!prompt.includes('\nMATERIAL\n')){res.writeHead(200,{'content-type':'text/event-stream'});return res.end('data: {"choices":[{"delta":{"content":"A quiet scene."}}]}\n\ndata: [DONE]\n\n')}
+ if(!prompt.includes('\nMATERIAL\n')&&!messages[0]?.content.includes('Two story cards')){res.writeHead(200,{'content-type':'text/event-stream'});return res.end('data: {"choices":[{"delta":{"content":"A quiet scene."}}]}\n\ndata: [DONE]\n\n')}
  if(offline){res.writeHead(500);return res.end('offline')}
  res.writeHead(200,{'content-type':'text/event-stream'});
  res.end('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(reply(messages[0].content,JSON.parse(prompt.split('\nMATERIAL\n').at(-1).split('\nReturn complete')[0])))}}]})+'\n\ndata: [DONE]\n\n');
@@ -32,7 +33,7 @@ async function api(path,method='GET',body){
 }
 await api('settings','PUT',{provider:'openai',baseUrl:`http://127.0.0.1:${fake.address().port}/v1`,apiKey:'local-test',modelWrite:'writer',modelStruct:'struct',budget:20000});
 const {novel}=await api('novels','POST',{title:'The Salt Clock'}),root='novels/'+novel.id;
-const add=async(type,title,body,parentId)=>(await api(root+'/cards','POST',{type,title,body,parentId})).card;
+const add=async(type,title,body,parentId,fields)=>(await api(root+'/cards','POST',{type,title,body,parentId,fields})).card;
 const petra=await add('character','Petra','Petra does not know who stopped the clock.');
 const chapter=await add('chapter','The tide',''),scene=await add('scene','Night watch','Petra inspects the clock.',chapter.id);
 for(const [i,b] of ['Petra climbs the tower.','She finds salt in the gears.','Sten rings the bell.'].entries())await add('beat','Beat '+(i+1),b,scene.id);
@@ -86,6 +87,43 @@ try{
   await p.getByText('Scene saved.').waitFor();
   assert.equal(await prose(),repaired);
   console.log('PASS repair checked against both versions, reversible and saved only on confirmation');
+  // List what two cards share, settle a conflict and approve the merge.
+  const from=await add('object','Old dial','A brass dial.\nIt runs seven minutes fast.\n\n## Secrets\n\nSalt hides behind the glass.',undefined,{metal:'brass'});
+  const into=await add('object','Tower dial','A brass dial.\nAlways seven minutes ahead.',undefined,{metal:'bronze'});
+  await api('links','POST',{fromId:petra.id,toId:from.id,label:'winds'});
+  const both=async()=>JSON.stringify((await api(root+'/cards')).filter(c=>[from.id,into.id].includes(c.id)).map(c=>[c.id,c.rev,c.title,c.body,c.fields,c.aliases]));
+  const before=await both();
+  await p.goto(`${base}/n/${novel.id}/theatre`);
+  await click('Organize cards');
+  await p.getByText('Merge or delete a standalone card').click();
+  await p.getByLabel('Card to remove').selectOption(from.id);
+  await p.getByLabel('Merge destination').selectOption(into.id);
+  const merge=p.locator('.merge');
+  await merge.getByText('Salt hides behind the glass.').waitFor();
+  await merge.getByText('Petra → winds → Old dial').waitFor();
+  await click('Look for facts worded differently');
+  await merge.getByText('Both keep fast time.').waitFor({timeout:20000});
+  await merge.getByText('Set aside without a matching quotation').click();await merge.getByText('Both are silver.').waitFor();
+  // A preview waits until the conflicting field is settled.
+  await click('Preview 1 selected →');
+  await p.getByText(/Both cards fill in metal differently/).waitFor();
+  await merge.getByLabel('metal').selectOption('both');
+  await fits();await merge.screenshot({path:shots+'/merge.png'});
+  await click('Preview 1 selected →');
+  await p.getByText(/Added from Old dial/).waitFor();
+  await fits();await p.screenshot({path:shots+'/merge-preview.png',fullPage:true});
+  assert.equal(await both(),before,'Preview changed a card');
+  await p.getByRole('button',{name:/^Approve 1/}).click();
+  await p.getByText('Undo last card batch').waitFor();
+  const {card}=await api('cards/'+into.id);
+  for(const words of ['It runs seven minutes fast.','Salt hides behind the glass.','Always seven minutes ahead.'])assert(card.body.includes(words),'Merge lost '+words);
+  assert.equal(card.fields.metal,'bronze\nbrass');
+  assert((await api(`cards/${into.id}/links`)).some(l=>l.label==='winds'&&l.other.id===petra.id));
+  await p.getByText('Undo last card batch').click();await click('Restore cards and links together');
+  await p.getByText('Restored the previous cards and relationships.').waitFor();
+  assert.equal((await api('cards/'+from.id)).card.body,from.body);
+  assert.equal((await api('cards/'+into.id)).card.fields.metal,'bronze');
+  console.log('PASS merge listing, settled conflict, approval and restore');
  }catch(e){await p.screenshot({path:shots+'/failure.png',fullPage:true});console.log((await p.locator('body').innerText()).slice(0,3000));throw e}
  assert.deepEqual(errors,[]);
 }finally{await browser.close();fake.close()}
