@@ -9,11 +9,13 @@ import {getPrompt} from './prompts';
 import {recallTerms} from './theatre-recall';
 import {ask,backgroundReading} from './theatre-reading';
 import {applyChange,movedSince,newId,replay,takeBook,type Book,type Change} from './alternate-book';
+import {applyMerge,compareSides,discoveriesOf,listMerges,previewMerge,restoreMerge} from './alternate-merge';
+import {contrast} from './alternate-contrast';
 
 /**
  * Alternate stories. Each keeps the book it started from and a log of what the author kept.
  * The current state is always the base plus the log, so an earlier choice can be replayed.
- * These two tables are the only ones written here.
+ * Only a confirmed merge, in alternate-merge.ts, writes to the author's book.
  */
 db.exec(`CREATE TABLE IF NOT EXISTS theatre_alternates(
  id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE, rev INTEGER NOT NULL,
@@ -32,7 +34,7 @@ const offered=z.object({kind:z.string(),target:short,from:short,to:short,label:s
 const answer=z.object({reply:z.string().trim().min(1).max(60000),changes:z.array(offered).max(40).default([])});
 type Offer=Change&{ref:string;why:string;about:string;before?:string};
 type State={request:string;reply?:string;changes:Offer[];blocked:{about:string;why:string;reason:string}[];unread:string[];error?:string};
-type Step={id:string;alternate_id:string;rev:number;status:string;state:string};
+type Step={id:string;alternate_id:string;rev:number;status:string;state:string;updated:number};
 type Entry={at:number;by:'author'|'co-writer';step?:string;items?:string[];changes:Change[]};
 type Row={id:string;novel_id:string;rev:number;title:string;premise:string;archived:number;base:string;log:string;created:number;updated:number};
 
@@ -166,12 +168,18 @@ async function step(row:Step,state:State,signal:AbortSignal){
 const job=backgroundReading<State,Step>('alternate','theatre_alternate_steps',step);
 export const runAlternate=job.run,recoverAlternates=job.recover;
 
+/** What was kept each time, in the author's terms. */
+function choices(row:Row,book:Book){
+ const {log}=parts(row),states=new Map(stepsOf(row.id).map(s=>[s.id,JSON.parse(s.state) as State]));
+ return log.map((e,i)=>({n:i+1,at:e.at,by:e.by,about:e.step?states.get(e.step)!.changes.filter(c=>e.items!.includes(c.ref)).map(c=>c.about)
+  :e.changes.flatMap(c=>'target' in c?[(book.cards.find(x=>x.id===c.target)?.title||'')+(c.kind==='write'?' · '+c.part:'')]:[])}));
+}
 const active=(steps:Step[])=>steps.some(s=>['queued','running'].includes(s.status));
 function view(row:Row){
  const {base,log}=parts(row),book=replay(base,log),steps=stepsOf(row.id),changed=touched(log);
  const title=new Map(book.cards.map(c=>[c.id,c.title])),original=new Set([...base.cards,...base.plots].map(x=>x.id));
  const mark=(id:string)=>!original.has(id)?'new':changed.has(id)?'changed':null;
- return {id:row.id,rev:row.rev,title:row.title,premise:row.premise,archived:!!row.archived,created:row.created,updated:row.updated,started:base.at,
+ return {id:row.id,rev:row.rev,title:row.title,premise:row.premise,archived:!!row.archived,created:row.created,updated:row.updated,started:base.at,from:base.from||null,choices:choices(row,book),merges:listMerges(row.id),
   working:active(steps),kept:log.reduce((n,e)=>n+e.changes.length,0),
   // Comparing with today's book reads all of it. Skip that while the page is only waiting for an answer.
   moved:active(steps)?null:movedSince(base,takeBook(row.novel_id)),
@@ -188,12 +196,18 @@ function item(row:Row,id:string){
 }
 
 const key=z.string().min(1).max(60),title=z.string().trim().min(1).max(200),request=z.string().trim().min(1).max(10000);
+const picks=z.array(z.object({key:z.string().min(1).max(1000),use:z.enum(['alternate','combined']).optional(),text:z.string().max(400000).optional()}).strict()).min(1).max(200);
 const change=z.object({id:key,rev:z.number().int()}).strict();
 const command=z.discriminatedUnion('action',[
  z.object({action:z.literal('start'),title,premise:z.string().trim().min(1).max(3000)}).strict(),
  change.extend({action:z.literal('ask'),text:request}),change.extend({action:z.literal('retry')}),change.extend({action:z.literal('stop')}),
  change.extend({action:z.literal('keep'),step:key,items:z.array(key).min(1).max(40)}),
  change.extend({action:z.literal('write'),item:key,part:z.enum(['notes','prose']),text:z.string().max(400000)}),
+ change.extend({action:z.literal('branch'),upto:z.number().int().min(0),title}),
+ change.extend({action:z.literal('preview'),items:picks}),
+ change.extend({action:z.literal('merge'),items:picks,token:z.string().min(1).max(100),confirmed:z.literal(true)}),
+ change.extend({action:z.literal('restore'),merge:key,confirmed:z.literal(true)}),
+ change.extend({action:z.literal('contrast'),with:key}),
  change.extend({action:z.literal('archive')}),change.extend({action:z.literal('reopen')})
 ]);
 function addStep(alternate:string,text:string){
@@ -205,11 +219,29 @@ function append(row:Row,log:Entry[],entry:Entry){
  if(!db.prepare('UPDATE theatre_alternates SET log=?,updated=?,rev=rev+1 WHERE id=? AND rev=?').run(JSON.stringify([...log,entry]),Date.now(),row.id,row.rev).changes)
   throw new CoreError(409,'This alternate changed. Reload it.');
 }
-export function alternates(novel:string,params:URLSearchParams,input?:unknown):Response{
+const side=(row:Row)=>{const {base,log}=parts(row);return {title:row.title,premise:row.premise,base,book:replay(base,log)}};
+const source=(row:Row)=>{const {base,log}=parts(row);return {id:row.id,novel:row.novel_id,rev:row.rev,title:row.title,base,book:replay(base,log),log:log.flatMap(e=>e.changes)}};
+/** A new alternate with the same beginning, the first choices and the conversation behind them. */
+function branch(row:Row,upto:number,name:string){
+ const {base,log}=parts(row),id=ulid(),now=Date.now(),ids=new Map<string,string>();
+ if(upto>log.length)throw new CoreError(400,'Choose an earlier point in this alternate.');
+ const kept=log.slice(0,upto),until=kept.at(-1)?.at??-1;
+ db.prepare('INSERT INTO theatre_alternates(id,novel_id,rev,title,premise,base,log,created,updated) VALUES(?,?,1,?,?,?,?,?,?)')
+  .run(id,row.novel_id,name,row.premise,JSON.stringify({...base,from:{title:row.title,choices:upto}}),'[]',now,now);
+ for(const s of stepsOf(row.id))if(s.status==='ready'&&(kept.some(e=>e.step===s.id)||s.updated<=until)){
+  const copy=ulid();ids.set(s.id,copy);
+  db.prepare("INSERT INTO theatre_alternate_steps(id,alternate_id,rev,status,state,updated) VALUES(?,?,1,'ready',?,?)").run(copy,id,s.state,s.updated);
+ }
+ db.prepare('UPDATE theatre_alternates SET log=? WHERE id=?').run(JSON.stringify(kept.map(e=>e.step?{...e,step:ids.get(e.step)}:e)),id);
+ return id;
+}
+export async function alternates(novel:string,params:URLSearchParams,input?:unknown,signal?:AbortSignal):Promise<Response>{
  getNovel(novel);
  const show=(id:string)=>Response.json({alternate:view(find(novel,id))});
  if(input===undefined){
-  const id=params.get('id'),wanted=params.get('item');
+  const id=params.get('id'),wanted=params.get('item'),other=params.get('with');
+  if(id&&other)return Response.json({comparison:compareSides(side(find(novel,id)),side(find(novel,other)))});
+  if(id&&params.get('view')==='discoveries'){const s=source(find(novel,id));return Response.json({discoveries:discoveriesOf(novel,s.id,s.base,s.book,s.log)})}
   if(id)return wanted?Response.json({item:item(find(novel,id),wanted)}):show(id);
   const rows=db.prepare('SELECT id,rev,title,premise,archived,log,created,updated FROM theatre_alternates WHERE novel_id=? ORDER BY updated DESC,rowid DESC').all(novel) as Omit<Row,'base'|'novel_id'>[];
   return Response.json({alternates:rows.map(({log,archived,...r})=>({...r,archived:!!archived,kept:(JSON.parse(log) as Entry[]).reduce((n,e)=>n+e.changes.length,0)}))});
@@ -225,6 +257,16 @@ export function alternates(novel:string,params:URLSearchParams,input?:unknown):R
   }).immediate();
   return show(id);
  }
+ if(op.action==='contrast'||op.action==='preview'){
+  const row=find(novel,op.id);
+  if(row.rev!==op.rev)throw new CoreError(409,'This alternate changed. Reload it.');
+  if(op.action==='preview')return Response.json({preview:previewMerge(source(row),op.items)});
+  const talk=(r:Row)=>stepsOf(r.id).filter(s=>s.status==='ready').map(s=>JSON.parse(s.state) as State).map(s=>({request:s.request,reply:s.reply||''}));
+  const other=find(novel,op.with);
+  if(other.id===row.id)throw new CoreError(400,'Choose a different alternate.');
+  return Response.json({contrast:await contrast({...side(row),talk:talk(row)},{...side(other),talk:talk(other)},signal)});
+ }
+ let shown=op.id;
  db.transaction(()=>{
   const row=find(novel,op.id),steps=stepsOf(row.id),last=steps.at(-1);
   if(row.rev!==op.rev)throw new CoreError(409,'This alternate changed. Reload it.');
@@ -233,7 +275,19 @@ export function alternates(novel:string,params:URLSearchParams,input?:unknown):R
    db.prepare('UPDATE theatre_alternates SET archived=?,updated=?,rev=rev+1 WHERE id=?').run(op.action==='archive'?1:0,Date.now(),row.id);
    return;
   }
+  if(op.action==='branch'){shown=branch(row,op.upto,op.title);return}
+  // Undoing a merge stays possible after the alternate is set aside.
+  if(op.action==='restore'){
+   restoreMerge(novel,row.id,op.merge);
+   db.prepare('UPDATE theatre_alternates SET updated=?,rev=rev+1 WHERE id=?').run(Date.now(),row.id);
+   return;
+  }
   if(row.archived)throw new CoreError(409,'Reopen this alternate story first.');
+  if(op.action==='merge'){
+   applyMerge(source(row),op.items,op.token);
+   db.prepare('UPDATE theatre_alternates SET updated=?,rev=rev+1 WHERE id=?').run(Date.now(),row.id);
+   return;
+  }
   if(op.action==='ask'){
    if(active(steps))throw new CoreError(409,'The Co-writer is still answering.');
    if(!getConfig())throw new CoreError(400,'Configure a provider first.');
@@ -268,5 +322,5 @@ export function alternates(novel:string,params:URLSearchParams,input?:unknown):R
   for(const c of changes)applyChange(book,c,id=>names.get(id));
   append(row,log,{at:Date.now(),by:'co-writer',step:from.id,items:chosen.map(c=>c.ref),changes});
  }).immediate();
- return show(op.id);
+ return show(shown);
 }

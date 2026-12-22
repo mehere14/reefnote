@@ -868,7 +868,7 @@
  {#key scene}<TheatreMemory {novel} {scene} message={last?.id||''} {cardName}/>{/key}
  <TheatreOutline {novel} onapplied={async()=>{cards=await api(path+'/cards')}}/>
  <TheatreTrace {novel} {cards} {scene} onexplore={text=>{question=text;void tick().then(()=>{const box=pane.querySelector<HTMLTextAreaElement>('.theatre-input textarea');box?.scrollIntoView({block:'center'});box?.focus()})}} {openCard} onprepared={p=>{suggestions=[...suggestions.filter(x=>x.id!==p.id),p];selected=[p.id];interpretations=[];decision='';show('review')}}/>
- <TheatreAlternate {novel}/>
+ <TheatreAlternate {novel} onbook={async()=>{cards=await api(path+'/cards');if(scene)await refreshSaved([scene])}}/>
  <TheatrePass {novel} {cards} onsaved={refreshSaved} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}}/>
  <TheatreResearch {novel} {cards} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}} onprepared={list=>{suggestions=[...suggestions.filter(x=>!list.some(p=>p.id===x.id)),...list];selected=list.map(p=>p.id);interpretations=[];decision='';show('review')}}/>
  {/if}

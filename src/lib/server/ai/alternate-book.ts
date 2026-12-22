@@ -11,7 +11,9 @@ import {occurrences} from './theatre-edits';
  */
 export type BookCard={id:string;type:string;title:string;parent:string|null;rev:number;notes:string;details:string;prose:string|null;proseRev:number};
 export type BookPlot={id:string;rev:number;title:string;premise:string;start:string;end:string;points:{id:string;text:string}[]};
-export type Book={at:number;voice:string;cards:BookCard[];links:{from:string;label:string;to:string}[];plots:BookPlot[];decisions:{id:string;text:string}[]};
+export type Book={at:number;voice:string;cards:BookCard[];links:{from:string;label:string;to:string}[];plots:BookPlot[];decisions:{id:string;text:string}[];
+ /** Set when this alternate replays another one up to an earlier choice. */
+ from?:{title:string;choices:number}};
 /** Targets are ids in the book, or ids of cards and plots that this alternate adds. */
 export type Change=
  |{kind:'edit';target:string;part:'notes'|'prose';find:string;text:string}

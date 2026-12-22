@@ -35,7 +35,7 @@ if(kind==='novels'){
  if(id&&action==='trace'&&['GET','POST'].includes(method))return trace(id,method==='POST'?await body():undefined);
  if(id&&action==='compare'&&['GET','POST'].includes(method))return compare(id,url.searchParams.get('scene'),method==='POST'?await body():undefined);
  if(id&&action==='card-overlap'&&method==='POST')return await cardOverlap(id,await body(),request.signal);
- if(id&&action==='alternates'&&['GET','POST'].includes(method))return alternates(id,url.searchParams,method==='POST'?await body():undefined);
+ if(id&&action==='alternates'&&['GET','POST'].includes(method))return await alternates(id,url.searchParams,method==='POST'?await body():undefined,request.signal);
  if(id&&action==='pass'&&['GET','POST'].includes(method))return pass(id,method==='POST'?await body():undefined);
  if(id&&action==='research'&&['GET','POST'].includes(method))return research(id,method==='POST'?await body():undefined);
  if(id&&action==='theatre-batch'&&method==='POST')return theatreBatch(id,await body());
