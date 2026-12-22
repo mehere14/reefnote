@@ -8,13 +8,17 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "dev": "vite dev --host 127.0.0.1 --port 4317",
+    "dev": "node scripts/isolated-test.mjs --dev",
     "build": "vite build",
     "start": "node scripts/start.mjs",
     "remote": "node scripts/remote.mjs",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "backup": "python3 -I scripts/backup.py run",
+    "backup:milestone": "python3 -I scripts/backup.py milestone",
+    "backup:check": "python3 -I scripts/backup.py drill",
+    "backup:status": "python3 -I scripts/backup.py status",
+    "test": "node scripts/isolated-test.mjs run",
+    "test:watch": "node scripts/isolated-test.mjs"
   },
   "dependencies": {
     "@codemirror/state": "^6.5.2",

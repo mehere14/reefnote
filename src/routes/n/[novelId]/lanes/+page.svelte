@@ -1,4 +1,31 @@
 <script lang="ts">
+ import {panelMotion} from '$lib/panel-motion';
+ import {trackView} from '$lib/view-motion';
+ import {dragScroll} from '$lib/edge-scroll';
+ import ChapterHeading from './ChapterHeading.svelte';
+ let movingChapter='';
+ let trayOpen=true,phoneTray=false;
+ $: trayVisible=phone?phoneTray:trayOpen;
+ function toggleTray(){
+  if(phone)phoneTray=!phoneTray;
+  else{
+   trayOpen=!trayOpen;
+   try{localStorage.setItem('reef-tray-open',trayOpen?'1':'0');}catch{}
+  }
+ }
+ function deleteBeat(beat:any){
+  if(busy||beat.type!=='beat')return;
+  const linked=beat.turning_point_id?' The original plot turning point will remain.':'';
+  if(!confirm('Permanently delete “'+beatTitle(beat)+'” and its links? This keeps the chapter, scene and prose.'+linked))return;
+  void act(()=>api('/cards/'+beat.id,'DELETE'),false);
+ }
+ function reorder(id:string,target:string){
+  if(target&&id!==target)void act(()=>api('/chapters/'+id+'/reorder','POST',{target}));
+ }
+ function rename(c:any,title:string){
+  if(c.title!==title)void act(()=>api('/cards/'+c.id,'PATCH',{title,baseRev:c.rev}));
+ }
+
  import ExpandableEditor from '$lib/components/ExpandableEditor.svelte';
  import {onMount,tick} from 'svelte';
  import {page} from '$app/stores';
@@ -22,7 +49,7 @@
  const TYPE_NAMES:Record<string,string>={plot:'Plots',character:'Characters',group:'Groups',relationship:'Relationships',arc:'Arcs',setting:'Settings',rule:'Rules',object:'Objects',event:'Events',secret:'Secrets',theme:'Themes',question:'Questions',premise:'Premise',outline:'Outline'};
 
  $: novelId=$page.params.novelId as string;
- $: if(mounted&&novelId)void load();
+ $: if(mounted&&novelId)trackView(load());
 
  // ---------- Derived read model ----------
  $: lanes=(g?.lanes||[]) as any[];
@@ -33,9 +60,11 @@
  $: laneByCard=new Map<string,any>(lanes.map(l=>[l.card_id,l]));
  $: slots=[...new Set((g?.placements||[]).filter((p:any)=>p.slot!==null).map((p:any)=>p.slot as number))].sort((a:any,b:any)=>a-b) as number[];
  $: backSlots=slots.filter(s=>s<0);
- $: presentSlots=slots.filter(s=>s>=0);
+ $: chapters=(g?.chapters||[]) as any[];
+ $: presentSlots=chapters.map(c=>c.slot as number);
+ $: selectedChapter=chapters.find(c=>c.slot===selPlacement?.slot);
  $: placedAt=(()=>{const m=new Map<string,any[]>();for(const p of g?.placements||[]){if(p.slot===null)continue;const k=`${p.lane_id}|${p.slot}`;const b=beatsById.get(p.beat_id);if(b)(m.get(k)||m.set(k,[]).get(k)!).push(b);}return m;})();
- $: columnLabel=(slot:number,index:number)=>{const label=(g?.placements||[]).find((p:any)=>p.slot===slot&&p.time_label)?.time_label;return label||(slot<0?`Before ${backSlots.length-index}`:`${index+1}`);};
+ $: columnLabel=(slot:number,index:number)=>{if(slot>=0)return `Chapter ${index+1} · ${chapters[index]?.title}`;const label=(g?.placements||[]).find((p:any)=>p.slot===slot&&p.time_label)?.time_label;return label||(slot<0?`Before ${backSlots.length-index}`:`${index+1}`);};
  $: cols=buildCols(showBackstory,backSlots,presentSlots);
  function buildCols(open:boolean,back:number[],present:number[]):Col[]{
   const out:Col[]=[];
@@ -46,12 +75,8 @@
   out.push({kind:'gap',region:'present',between:[present.at(-1)??null,null]});
   return out;
  }
- $: template=['minmax(170px,210px)',...cols.map(c=>c.kind==='gap'?'16px':c.kind==='divider'?'30px':c.kind==='backstub'?'132px':'minmax(168px,196px)'),'minmax(140px,1fr)'].join(' ');
+ $: template=['minmax(170px,210px)',...cols.map(c=>c.kind==='gap'?'16px':c.kind==='divider'?'30px':c.kind==='backstub'?'132px':'minmax(216px,248px)'),'minmax(180px,240px)'].join(' ');
  const colIndex=(i:number)=>i+2;
- $: rowOf=new Map<string,number>(lanes.map((l,i)=>[l.id,i+2]));
-
- /** Scene brackets: a scene whose placed beats share a column, joining its lanes (a collision when 2+). */
- $: brackets=(()=>{const out:any[]=[];for(const s of g?.scenes||[]){const beats=(g.beats as any[]).filter(b=>b.parent_id===s.id&&placements.get(b.id)?.slot!=null);if(!beats.length)continue;const slot=placements.get(beats[0].id).slot;const ci=cols.findIndex(c=>c.kind==='col'&&c.slot===slot);if(ci<0)continue;const rows=beats.map(b=>rowOf.get(placements.get(b.id).lane_id)!).filter(Boolean);const laneCount=new Set(beats.map(b=>placements.get(b.id).lane_id)).size;out.push({scene:s,col:colIndex(ci),from:Math.min(...rows),to:Math.max(...rows)+1,collision:laneCount>1,beats:beats.length});}return out;})();
  /** `touches` ghosts: a beat on one lane that also touches another lane's card. */
  $: ghosts=(()=>{const m=new Map<string,any[]>();for(const l of g?.links||[]){if(l.label!==TOUCHES)continue;const p=placements.get(l.from_id),lane=laneByCard.get(l.to_id),b=beatsById.get(l.from_id);if(!p||p.slot===null||!lane||lane.id===p.lane_id||!b)continue;const k=`${lane.id}|${p.slot}`;(m.get(k)||m.set(k,[]).get(k)!).push(b);}return m;})();
  /** Signals (computed only): quiet stretches per lane and pileups per column. */
@@ -63,6 +88,7 @@
  $: trayFor=(laneId:string)=>(g?.placements||[]).filter((p:any)=>p.lane_id===laneId&&p.slot===null).map((p:any)=>beatsById.get(p.beat_id)).filter(Boolean);
  $: tpsFor=(laneId:string)=>(g?.turningPoints||[]).filter((t:any)=>t.lane_id===laneId);
  $: loose=(g?.beats||[]).filter((b:any)=>!b.placed);
+ $: trayCount=lanes.reduce((n,l)=>n+trayFor(l.id).length+tpsFor(l.id).length,loose.length);
  $: candidatesByType=(()=>{const m=new Map<string,any[]>();for(const c of g?.candidates||[]){if(laneByCard.has(c.id))continue;(m.get(c.type)||m.set(c.type,[]).get(c.type)!).push(c);}return [...m.entries()];})();
 
  $: sel=selected?beatsById.get(selected)||null:null;
@@ -103,11 +129,15 @@
  // ---------- Data ----------
  async function load(){try{error='';const [novels,grid]=await Promise.all([api('/novels'),api(`/novels/${novelId}/grid`)]);novel=novels.find((n:any)=>n.id===novelId);g=grid;}catch(e:any){error=e.message;}finally{loading=false;}}
  /** Every direct action applies immediately and is versioned server-side; a 409 reloads the grid. */
- async function act(fn:()=>Promise<any>,keepSelection=true){if(busy)return;busy=true;error='';try{const result=await fn();if(result?.lanes)g=result;else if(result?.grid)g=result.grid;else await load();if(!keepSelection)selected='';return result;}catch(e:any){error=e.status===409?'That changed elsewhere. The grid has been reloaded.':e.message;await load();}finally{busy=false;dragging=null;dropKey='';}}
+ async function act(fn:()=>Promise<any>,keepSelection=true){if(busy)return;busy=true;error='';try{const result=await fn();if(result?.lanes)g=result;else if(result?.grid)g=result.grid;else await load();if(!keepSelection)selected='';return result;}catch(e:any){error=e.status===409?'That changed elsewhere. The grid has been reloaded.':e.message;const message=error;await load();error=message;}finally{busy=false;dragging=null;dropKey='';}}
  const place=(id:string,body:any)=>act(()=>api(`/beats/${id}/placement`,'PUT',{...body,...(beatsById.get(id)?{baseRev:beatsById.get(id).rev}:{})}));
  const unplace=(id:string)=>act(()=>api(`/beats/${id}/placement`,'DELETE',{baseRev:beatsById.get(id)?.rev}));
  const group=(ids:string[])=>act(()=>api('/scenes/group','POST',{beat_ids:ids}));
  const moveScene=(id:string,body:any)=>act(()=>api(`/scenes/${id}/move`,'POST',body));
+ function openBeat(b:any){
+  const ch=chapters.find(c=>c.slot===placements.get(b.id)?.slot);
+  return openCard(b.type==='beat'&&ch?(scenesById.get(b.parent_id)||ch):b);
+ }
  const openCard=(c:any)=>goto(`/n/${novelId}/${c.type==='beat'||c.type==='scene'?'chapters':TYPE_SECTION[c.type]||'chapters'}/${c.id}`);
  const TYPE_SECTION:Record<string,string>={character:'characters',group:'characters',relationship:'characters',arc:'arcs',setting:'world',rule:'world',object:'world',event:'world',plot:'plots',secret:'plots',theme:'plots',question:'plots',premise:'premise',outline:'outline'};
 
@@ -138,7 +168,7 @@
 
  // ---------- Beats ----------
  function startQuick(q:NonNullable<typeof quick>){quick=q;}
- const quickTarget=(q:NonNullable<typeof quick>)=>({lane_id:q.lane,...(q.slot!==undefined?{slot:q.slot}:{}),...(q.between?{between:q.between,region:q.region}:{})});
+ const quickTarget=(q:NonNullable<typeof quick>)=>({lane_id:q.lane,chapter_id:chapters.find(c=>c.slot===q.slot)?.id,...(q.slot!==undefined?{slot:q.slot}:{}),...(q.between?{between:q.between,region:q.region}:{})});
  /** Quick-add: a typed title creates a beat (an event in the backstory region). */
  async function createQuick(title:string){if(!quick)return;const q=quick;quick=null;const type=q.region==='backstory'?'event':'beat';const r=await act(()=>api(`/novels/${novelId}/beats`,'POST',{title,type,...(type==='event'?{subtype:'backstory'}:{}),...quickTarget(q)}));if(r?.card)selected=r.card.id;}
  /** Short label for a turning point: its first sentence, cut at a word near 90 characters. */
@@ -195,7 +225,7 @@
   const order=[...backSlots,...presentSlots],li=lanes.findIndex(l=>l.id===selPlacement.lane_id),si=order.indexOf(selPlacement.slot);
   const at=(l:number,s:number)=>lanes[l]&&order[s]!==undefined?placedAt.get(`${lanes[l].id}|${order[s]}`)?.[0]:null;
   let next:any=null;
-  if(e.key==='Enter'&&!(e.target as HTMLElement)?.closest?.('button:not([data-beat])')){e.preventDefault();return openCard(sel);}
+  if(e.key==='Enter'&&!(e.target as HTMLElement)?.closest?.('button:not([data-beat])')){e.preventDefault();return openBeat(sel);}
   if(e.key==='ArrowRight')for(let s=si+1;s<order.length&&!next;s++)next=at(li,s);
   if(e.key==='ArrowLeft')for(let s=si-1;s>=0&&!next;s--)next=at(li,s);
   if(e.key==='ArrowDown')for(let l=li+1;l<lanes.length&&!next;l++)next=at(l,si);
@@ -213,7 +243,7 @@
  async function hover(b:any|null){hoverBeat=b?.id||'';lines=[];if(!b||!gridEl)return;await tick();const box=gridEl.getBoundingClientRect(),from=(gridEl.querySelector(`[data-beat="${b.id}"]`)||gridEl.querySelector(`[data-scene="${b.id}"]`))?.getBoundingClientRect();if(!from)return;
   for(const l of g.links as any[]){if(l.label!==BECAUSE_OF||l.from_id!==b.id)continue;const to=causeTarget(l.to_id)?.getBoundingClientRect();if(to)lines=[...lines,{x1:from.left-box.left+gridEl.scrollLeft,y1:from.top+from.height/2-box.top+gridEl.scrollTop,x2:to.right-box.left+gridEl.scrollLeft,y2:to.top+to.height/2-box.top+gridEl.scrollTop}];}}
 
- onMount(()=>{mounted=true;try{coldAfter=Number(localStorage.getItem('reef-lane-cold'))||COLD_AFTER;showBackstory=localStorage.getItem('reef-lane-backstory')==='1';}catch{}const mq=matchMedia('(max-width: 960px)');phone=mq.matches;const on=()=>phone=mq.matches;mq.addEventListener('change',on);return()=>mq.removeEventListener('change',on);});
+ onMount(()=>{mounted=true;try{trayOpen=localStorage.getItem('reef-tray-open')!=='0';coldAfter=Number(localStorage.getItem('reef-lane-cold'))||COLD_AFTER;showBackstory=localStorage.getItem('reef-lane-backstory')==='1';}catch{}const mq=matchMedia('(max-width: 960px)');phone=mq.matches;const on=()=>phone=mq.matches;mq.addEventListener('change',on);return()=>mq.removeEventListener('change',on);});
  function savePrefs(){try{localStorage.setItem('reef-lane-cold',String(coldAfter));localStorage.setItem('reef-lane-backstory',showBackstory?'1':'0');}catch{}}
  const beatTitle=(b:any)=>b.title||'Untitled beat';
  /** Body lines after the first (the first usually repeats the title). */
@@ -228,11 +258,12 @@
   <a href={`/n/${novelId}/chapters`}>← Back to story</a>
   <p>{novel?.title||'Reefnote'}</p>
   <h1>Lane grid</h1>
-  <p class="intro">Follow each thread across story time. Drag beats between columns and lanes, drop one beat on another to make them one scene.</p>
+  <p class="intro">Each column is a chapter. Add beats to any lane, then open the chapter to group beats into scenes and write. Drag a chapter heading to reorder it.</p>
   <div class="toolbar">
    <button class="btn" on:click={openAddLane}>+ Add lane</button>
    <button class="chip" aria-pressed={showBackstory} on:click={()=>{showBackstory=!showBackstory;savePrefs();}}>{showBackstory?'Compress backstory':'Expand backstory'}</button>
    <label class="cold">Quiet after <input type="number" min="1" max="50" bind:value={coldAfter} on:change={savePrefs}/> columns</label>
+   {#if lanes.length}<button class="chip tray-toggle" aria-controls="lane-tray" aria-expanded={trayVisible} on:click={toggleTray}>{trayVisible?'Hide tray':'Show tray'} · {trayCount}</button>{/if}
   </div>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
  </header>
@@ -240,7 +271,9 @@
  {#if loading}<p class="empty" role="status">Loading lanes…</p>
  {:else if !lanes.length}
   <section class="empty-state"><h2>No lanes yet</h2><p>A lane follows one thread: a plot, a character, a group, a question, a secret. Plot lanes bring their turning points into the tray, ready to place.</p><button class="btn" on:click={openAddLane}>+ Add your first lane</button>{#if loose.length}<p>{loose.length} {loose.length===1?'beat is':'beats are'} waiting in the tray.</p>{/if}</section>
- {:else if phone}
+ {:else}
+  <div class="board">
+  {#if phone}
   <!-- Phone: one lane at a time, in story-time order. Moves happen in the beat panel. -->
   <section class="phone">
    <label for="lane-switch">Lane</label>
@@ -253,30 +286,34 @@
     <ol class="phone-cols" style={`--lane:${laneColor(phoneLaneObj)}`}>
      {#each [...backSlots,...presentSlots] as slot,i}{@const items=placedAt.get(`${phoneLaneObj.id}|${slot}`)||[]}
       {#if slot>=0&&(i===0||[...backSlots,...presentSlots][i-1]<0)}<li class="phone-divider">Chapter 1 starts</li>{/if}
-      {#if items.length||ghosts.get(`${phoneLaneObj.id}|${slot}`)?.length}<li><span class="col-label">{columnLabel(slot,slot<0?backSlots.indexOf(slot):presentSlots.indexOf(slot))}</span>
+      {#if slot>=0||items.length||ghosts.get(`${phoneLaneObj.id}|${slot}`)?.length}<li>{#if slot>=0}{@const ch=chapters[presentSlots.indexOf(slot)]}<ChapterHeading chapter={ch} count={chapters.length} onMove={d=>reorder(ch.id,chapters[ch.number-1+d]?.id)} onOpen={()=>openCard(ch)} onRename={t=>rename(ch,t)}/>{:else}<span class="col-label">{columnLabel(slot,backSlots.indexOf(slot))}</span>{/if}
        {#each items as b}<button class="beat" class:selected={selected===b.id} class:event={b.type==='event'} on:click={()=>selected=b.id}><b>{beatTitle(b)}</b>{#if b.parent_id&&scenesById.get(b.parent_id)}<small>Scene: {scenesById.get(b.parent_id).title}</small>{/if}</button>{/each}
-       {#each ghosts.get(`${phoneLaneObj.id}|${slot}`)||[] as b}<button class="ghost" on:click={()=>selected=b.id}>Touches: {beatTitle(b)}</button>{/each}</li>{/if}
+       {#each ghosts.get(`${phoneLaneObj.id}|${slot}`)||[] as b}<button class="ghost" on:click={()=>selected=b.id}>Touches: {beatTitle(b)}</button>{/each}
+       {#if slot>=0}<button class="chip" on:click={()=>startQuick({lane:phoneLaneObj.id,slot})}>+ Beat</button>
+        {#if quick?.slot===slot&&quick?.lane===phoneLaneObj.id}<QuickAdd placeholder="What changes?" existingLabel="Or place an existing one" groups={quickGroups(false,false)} on:create={e=>createQuick(e.detail)} on:pick={e=>pickQuick(e.detail)} on:cancel={()=>quick=null}/>{/if}
+       {/if}</li>{/if}
      {/each}
     </ol>
-    <button class="chip" on:click={()=>startQuick({lane:phoneLaneObj.id,between:[presentSlots.at(-1)??null,null],region:'present'})}>+ Beat at the end</button>
-    {#if quick}<QuickAdd placeholder="What changes?" existingLabel="Or place an existing one" groups={quickGroups(true,false)} on:create={e=>createQuick(e.detail)} on:pick={e=>pickQuick(e.detail)} on:cancel={()=>quick=null}/>{/if}
-    <h3>Tray</h3>
-    {#if tpsFor(phoneLaneObj.id).length+trayFor(phoneLaneObj.id).length>1}<div class="layout"><button class="chip" disabled={busy} on:click={()=>layoutLane(phoneLaneObj,'backstory')}>All into backstory</button><button class="chip" disabled={busy} on:click={()=>layoutLane(phoneLaneObj,'present')}>All at the end</button></div>{/if}
-    <div class="tray-items" style={`--lane:${laneColor(phoneLaneObj)}`}>{#if !tpsFor(phoneLaneObj.id).length&&!trayFor(phoneLaneObj.id).length&&!loose.length}<p class="none">Nothing in the tray.</p>{/if}{#each tpsFor(phoneLaneObj.id) as tp}<button class="beat tp" class:selected={selected===tp.id} on:click={()=>selected=tp.id}><small>Turning point</small><b>{tp.text.split('\n')[0]}</b></button>{/each}{#each trayFor(phoneLaneObj.id) as b}<button class="beat" class:selected={selected===b.id} on:click={()=>selected=b.id}><b>{beatTitle(b)}</b></button>{/each}{#each loose as b}<button class="beat" class:event={b.type==='event'} class:selected={selected===b.id} on:click={()=>selected=b.id}><small>No lane</small><b>{beatTitle(b)}</b></button>{/each}</div>
+    <button class="chip" on:click={()=>startQuick({lane:phoneLaneObj.id,between:[presentSlots.at(-1)??null,null],region:'present'})}>+ Beat in new chapter {chapters.length+1}</button>
+    {#if quick&&quick.slot===undefined}<QuickAdd placeholder="What changes?" existingLabel="Or place an existing one" groups={quickGroups(true,false)} on:create={e=>createQuick(e.detail)} on:pick={e=>pickQuick(e.detail)} on:cancel={()=>quick=null}/>{/if}
    {/if}
   </section>
  {:else}
-  <div class="board">
+
    <!-- svelte-ignore a11y-no-static-element-interactions -->
-   <div class="grid" bind:this={gridEl} style={`grid-template-columns:${template};grid-template-rows:auto repeat(${lanes.length},auto)`} role="region" aria-label="Lanes across story time" on:dragend={()=>{dragging=null;dropKey='';}}>
+   <div class="grid" bind:this={gridEl} use:dragScroll={()=>!!dragging} style={`grid-template-columns:${template};grid-template-rows:auto repeat(${lanes.length},max-content)`} role="region" aria-label="Lanes by chapter" on:dragend={()=>{dragging=null;dropKey='';}}>
     <div class="corner" style="grid-row:1;grid-column:1">Lanes</div>
     {#each cols as c,i}
      {#if c.kind==='col'}{@const index=c.region==='backstory'?backSlots.indexOf(c.slot??0):presentSlots.indexOf(c.slot??0)}
-      <div class="colhead" class:back={c.region==='backstory'} style={`grid-row:1;grid-column:${colIndex(i)}`}>{columnLabel(c.slot??0,index)}{#if pileups.has(c.slot??0)}<span class="pileup" title="More than {PILEUP_OVER} beats in this column">Crowded</span>{/if}</div>
+      <div class="colhead" class:back={c.region==='backstory'} style={`grid-row:1;grid-column:${colIndex(i)}`}>{#if c.region==='present'}{@const ch=chapters[index]}
+       <div role="group" draggable="true" on:dragstart={e=>{movingChapter=ch.id;e.dataTransfer?.setData('text/plain',ch.id);}} on:dragend={()=>movingChapter=''} on:dragover={e=>{if(movingChapter)e.preventDefault();}} on:drop={e=>{e.preventDefault();if(movingChapter)reorder(movingChapter,ch.id);movingChapter='';}}>
+        <ChapterHeading chapter={ch} count={chapters.length} onMove={d=>reorder(ch.id,chapters[ch.number-1+d]?.id)} onOpen={()=>openCard(ch)} onRename={t=>rename(ch,t)}/>
+       </div>
+      {:else}{columnLabel(c.slot??0,index)}{/if}{#if pileups.has(c.slot??0)}<span class="pileup" title="More than {PILEUP_OVER} beats in this column">Crowded</span>{/if}</div>
      {:else if c.kind==='backstub'}<button class="colhead backstub-head" data-backstub style={`grid-row:1;grid-column:${colIndex(i)}`} on:click={()=>{showBackstory=true;savePrefs();}}>Backstory{backSlots.length?` · ${backSlots.length}`:''}</button>
      {:else if c.kind==='divider'}<div class="divider" style={`grid-row:1 / span ${lanes.length+1};grid-column:${colIndex(i)}`}><span>Chapter 1 starts</span></div>{/if}
     {/each}
-    <div class="colhead endhead" style={`grid-row:1;grid-column:${cols.length+2}`}></div>
+    <div class="colhead endhead" style={`grid-row:1;grid-column:${cols.length+2}`}>New chapter {chapters.length+1}<small>Add the first beat to create it</small></div>
 
     {#each lanes as lane,li}{@const row=li+2}
      <div class="lanehead" role="group" on:dragover={e=>overLane(e,lane.id)} on:drop={e=>dropLane(e,lane)} class:lane-drop={laneDrop===lane.id} data-lane-head={lane.id} class:collapsed={lane.collapsed} style={`grid-row:${row};grid-column:1;--lane:${laneColor(lane)}`}>
@@ -290,16 +327,20 @@
        <div class="cell" class:back={c.region==='backstory'} class:quiet={quiet.cells.has(`${lane.id}|${c.slot}`)} class:drop={dropKey===k} style={`grid-row:${row};grid-column:${colIndex(i)};--lane:${laneColor(lane)}`} on:dragover={e=>over(e,k)} on:dragleave={()=>dropKey===k&&(dropKey='')} on:drop={e=>dropCell(e,lane,c)}>
         {#if lane.collapsed}{#if items.length}<span class="folded">{items.length}</span>{/if}
         {:else}
-         {#each items as b (b.id)}
+         {#each items as b,bi (b.id)}
+          {#if b.parent_id&&b.parent_id!==items[bi-1]?.parent_id&&scenesById.has(b.parent_id)}
+           {@const scene=scenesById.get(b.parent_id)}
+           <button class="scene-label" data-scene={scene.id} draggable="true" on:dragstart={e=>dragStart(e,'scene',scene.id)} on:click={()=>selected=scene.id} on:dblclick={()=>openCard(scene)} on:mouseenter={()=>hover(scene)} on:mouseleave={()=>hover(null)} on:focus={()=>hover(scene)} on:blur={()=>hover(null)}>Scene · {scene.title}</button>
+          {/if}
           <!-- svelte-ignore a11y-no-static-element-interactions -->
-          <button class="beat" data-beat={b.id} class:event={b.type==='event'} class:selected={selected===b.id} class:linked={hoverBeat&&g.links.some((l:any)=>l.label===BECAUSE_OF&&l.from_id===hoverBeat&&l.to_id===b.id)} draggable="true" on:dragstart={e=>dragStart(e,'beat',b.id)} on:dragover={e=>over(e,'b:'+b.id)} on:drop={e=>dropOnBeat(e,b)} on:click={()=>selected=b.id} on:dblclick={()=>openCard(b)} on:mouseenter={()=>hover(b)} on:mouseleave={()=>hover(null)} on:focus={()=>hover(b)} on:blur={()=>hover(null)}>
+          <button class="beat" data-beat={b.id} class:event={b.type==='event'} class:selected={selected===b.id} class:linked={hoverBeat&&g.links.some((l:any)=>l.label===BECAUSE_OF&&l.from_id===hoverBeat&&l.to_id===b.id)} draggable="true" on:dragstart={e=>dragStart(e,'beat',b.id)} on:dragover={e=>over(e,'b:'+b.id)} on:drop={e=>dropOnBeat(e,b)} on:click={()=>selected=b.id} on:dblclick={()=>openBeat(b)} on:mouseenter={()=>hover(b)} on:mouseleave={()=>hover(null)} on:focus={()=>hover(b)} on:blur={()=>hover(null)}>
            {#if b.turning_point_id}<small>Turning point</small>{:else if b.type==='event'}<small>Event{b.subtype?` · ${b.subtype}`:''}</small>{/if}
            <b>{beatTitle(b)}</b>
            {#if bodyRest(b)}<span class="excerpt">{bodyRest(b).slice(0,90)}</span>{/if}
           </button>
          {/each}
          {#each ghostItems as b}<button class="ghost" on:click={()=>selected=b.id} title="This beat touches this lane">Touches: {beatTitle(b)}</button>{/each}
-         {#if !items.length&&!ghostItems.length}<button class="add" aria-label={`Add a beat to ${lane.card.title} here`} on:click={()=>startQuick({lane:lane.id,slot:c.slot})}>+</button>{/if}
+         {#if !(quick&&quick.lane===lane.id&&quick.slot===c.slot)}<button class="chip add" aria-label={`Add a beat to ${lane.card.title} in ${c.region==="present"?"chapter "+(presentSlots.indexOf(c.slot??0)+1):"backstory"}`} on:click={()=>startQuick({lane:lane.id,slot:c.slot,region:c.region})}>+ Beat</button>{/if}
          {#if quick&&quick.lane===lane.id&&quick.slot===c.slot}<QuickAdd placeholder="What changes?" existingLabel="Or place an existing one" groups={quickGroups(false,c.region==='backstory')} on:create={e=>createQuick(e.detail)} on:pick={e=>pickQuick(e.detail)} on:cancel={()=>quick=null}/>{/if}
         {/if}
        </div>
@@ -310,7 +351,7 @@
        <!-- svelte-ignore a11y-no-static-element-interactions -->
        <div class="cell backstub" data-backstub-lane={lane.id} class:drop={dropKey===k} style={`grid-row:${row};grid-column:${colIndex(i)}`} on:dragover={e=>over(e,k)} on:dragleave={()=>dropKey===k&&(dropKey='')} on:drop={e=>dropCell(e,lane,c)}>
         {#if backCount(lane.id)}<button class="plain" on:click={()=>{showBackstory=true;savePrefs();}}>{backCount(lane.id)} backstory</button>{/if}
-        {#if !lane.collapsed}<button class="add" aria-label={`Add backstory to ${lane.card.title}`} on:click={()=>startQuick({lane:lane.id,between:c.between,region:'backstory'})}>+</button>{/if}
+        {#if !lane.collapsed}<button class="chip" aria-label={`Add backstory to ${lane.card.title}`} on:click={()=>startQuick({lane:lane.id,between:c.between,region:'backstory'})}>+</button>{/if}
         {#if quick&&quick.lane===lane.id&&quick.region==='backstory'&&!quick.slot}<QuickAdd placeholder="What happened before?" existingLabel="Or choose existing backstory" groups={quickGroups(true,true)} on:create={e=>createQuick(e.detail)} on:pick={e=>pickQuick(e.detail)} on:cancel={()=>quick=null}/>{/if}
        </div>
       {/if}
@@ -322,17 +363,23 @@
      </div>
     {/each}
 
-    {#each brackets as br}
-     <div class="bracket" class:collision={br.collision} style={`grid-column:${br.col};grid-row:${br.from} / ${br.to}`}>
-      <button class="bracket-label" data-scene={br.scene.id} class:selected={selected===br.scene.id} draggable="true" title="Drag to move the whole scene. Click for its backstory links." on:dragstart={e=>dragStart(e,'scene',br.scene.id)} on:click={()=>selected=br.scene.id} on:dblclick={()=>openCard({...br.scene,type:'scene'})} on:mouseenter={()=>hover(br.scene)} on:mouseleave={()=>hover(null)} on:focus={()=>hover(br.scene)} on:blur={()=>hover(null)}>{br.collision?'Collision':'Scene'}: {br.scene.title}{#if br.scene.chapter} · read in Ch {br.scene.chapter}{/if}</button>
-     </div>
-    {/each}
     {#if lines.length}<svg class="lines" aria-hidden="true">{#each lines as l}<line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2}/>{/each}</svg>{/if}
    </div>
 
-   <section class="tray" aria-label="Tray">
-    <h2>Tray</h2><p class="hint">Unplaced beats. Drag onto a column, or into a lane’s tray to park them there.</p>
+  {/if}
+   <!-- svelte-ignore a11y-no-static-element-interactions -->
+   <section id="lane-tray" class="tray" aria-label="Tray" class:tray-closed={!trayVisible} inert={!trayVisible} on:dragend={()=>{dragging=null;dropKey='';}}>
+    <div class="tray-head">
+     <div class="tray-title"><h2>Tray · {trayCount}</h2><button class="plain" on:click={toggleTray}>Collapse →</button></div>
+     <p class="hint">{phone?'Tap a beat to choose its lane and chapter.':'Drag a beat to a lane and chapter, or select it to edit.'}</p>
+    </div>
     <div class="tray-groups">
+     <!-- svelte-ignore a11y-no-static-element-interactions -->
+     <div class="tray-group nolane" class:drop={dropKey==='tray|none'} on:dragover={e=>over(e,'tray|none')} on:drop={e=>dropTray(e,null)}>
+      <h3>No lane</h3>
+      {#each loose as b}<button class="beat" class:event={b.type==='event'} data-beat={b.id} class:selected={selected===b.id} draggable="true" on:dragstart={e=>dragStart(e,'beat',b.id)} on:click={()=>selected=b.id}>{#if b.type==='event'}<small>Event{b.subtype?` · ${b.subtype}`:''}</small>{/if}<b>{beatTitle(b)}</b>{#if b.parent_id&&scenesById.get(b.parent_id)}<small>Scene: {scenesById.get(b.parent_id).title}</small>{/if}</button>{/each}
+      {#if !loose.length}<p class="none">Every beat has a lane.</p>{/if}
+     </div>
      {#each lanes as lane}{@const items=trayFor(lane.id)}{@const tps=tpsFor(lane.id)}
       <!-- svelte-ignore a11y-no-static-element-interactions -->
       <div class="tray-group" class:drop={dropKey===`tray|${lane.id}`} style={`--lane:${laneColor(lane)}`} on:dragover={e=>over(e,`tray|${lane.id}`)} on:drop={e=>dropTray(e,lane)}>
@@ -343,26 +390,23 @@
        {#if !tps.length&&!items.length}<p class="none">Nothing parked.</p>{/if}
       </div>
      {/each}
-     <!-- svelte-ignore a11y-no-static-element-interactions -->
-     <div class="tray-group nolane" class:drop={dropKey==='tray|none'} on:dragover={e=>over(e,'tray|none')} on:drop={e=>dropTray(e,null)}>
-      <h3>No lane</h3>
-      {#each loose as b}<button class="beat" class:event={b.type==='event'} data-beat={b.id} class:selected={selected===b.id} draggable="true" on:dragstart={e=>dragStart(e,'beat',b.id)} on:click={()=>selected=b.id}>{#if b.type==='event'}<small>Event{b.subtype?` · ${b.subtype}`:''}</small>{/if}<b>{beatTitle(b)}</b>{#if b.parent_id&&scenesById.get(b.parent_id)}<small>Scene: {scenesById.get(b.parent_id).title}</small>{/if}</button>{/each}
-      {#if !loose.length}<p class="none">Every beat has a lane.</p>{/if}
-     </div>
     </div>
    </section>
   </div>
  {/if}
 
  {#if sel||selTP||selSceneCard}
-  <aside class="inspector" aria-label="Selected beat">
-   <button class="plain close" on:click={()=>selected=''}>Close</button>
+  <aside transition:panelMotion={'drawer'} class="inspector" aria-label="Selected beat">
+   <div class="inspector-top">
+    {#if sel?.type==='beat'}<button class="chip danger" disabled={busy} on:click={()=>deleteBeat(sel)}>Delete beat</button>{/if}
+    <button class="plain close" on:click={()=>selected=''}>Close</button>
+   </div>
    {#if selTP}
     <p class="kicker">Turning point · {laneById.get(selTP.lane_id)?.card.title||selTP.plot_title}</p>
     <p class="tp-text">{selTP.text}</p>
     <p class="hint">Placing it creates a beat card linked to this turning point. Editing either one updates the other.</p>
     <label for="tp-col">Place in column</label>
-    <select id="tp-col" on:change={e=>moveTo(e.currentTarget.value)}><option value="">Choose…</option>{#each presentSlots as s,i}<option value={s}>{columnLabel(s,i)}</option>{/each}<option value="end">New column at the end</option><option value="back">New backstory column</option></select>
+    <select id="tp-col" on:change={e=>moveTo(e.currentTarget.value)}><option value="">Choose…</option>{#each presentSlots as s,i}<option value={s}>{columnLabel(s,i)}</option>{/each}<option value="end">New chapter at the end</option><option value="back">New backstory column</option></select>
    {:else if selSceneCard}
     <p class="kicker">{(sceneColumn(selSceneCard.id)??0)<0?'Backstory scene':'Scene'}{selSceneCard.chapter?` · read in Ch ${selSceneCard.chapter}`:''}</p>
     <h2 class="scene-title">{selSceneCard.title}</h2>
@@ -372,7 +416,7 @@
     <p class="hint">What in the backstory drives this scene. Link a whole backstory plot, or one of its scenes or turning points.</p>
     {#each selLinks.filter((l:any)=>l.label===BECAUSE_OF) as l}<p class="link-row">{linkName(l.to_id)} <button class="plain danger" on:click={()=>removeLink(l.id)}>Remove</button></p>{/each}
     <select aria-label="Add a because of link" on:change={e=>{addLink(BECAUSE_OF,e.currentTarget.value);e.currentTarget.value='';}}><option value="">Add backstory cause…</option>{#each becauseGroups as gr}<optgroup label={gr.label}>{#each gr.items as o}<option value={o.id}>{o.title}</option>{/each}</optgroup>{/each}</select>
-    <div class="foot"><button class="btn ghost" on:click={()=>openCard({...selSceneCard,type:'scene'})}>Open scene</button></div>
+    <div class="foot"><button class="btn" on:click={()=>openCard({...selSceneCard,type:'scene'})}>Open scene</button></div>
    {:else if sel}
     <p class="kicker">{sel.type==='event'?'Event':'Beat'}{sel.turning_point_id?' · linked to a turning point':''}</p>
     <label for="beat-title">Title</label><input id="beat-title" bind:value={draftTitle} on:blur={saveDraft}/>
@@ -380,12 +424,13 @@
     {#if sel.turning_point_id}<p class="hint">Edits here also update the turning point, which goes back to draft for approval.</p>{/if}
     <div class="row2">
      <div><label for="beat-lane">Lane</label><select id="beat-lane" value={selPlacement?.lane_id||''} on:change={e=>e.currentTarget.value?changeLane(e.currentTarget.value):unplace(sel.id)}><option value="">No lane</option>{#each lanes as lane}<option value={lane.id}>{lane.card.title}</option>{/each}</select></div>
-     <div><label for="beat-col">Column</label><select id="beat-col" value={selPlacement?.slot==null?'tray':String(selPlacement.slot)} disabled={!selPlacement} on:change={e=>moveTo(e.currentTarget.value)}><option value="tray">Lane tray</option>{#each backSlots as s,i}<option value={String(s)}>Backstory: {columnLabel(s,i)}</option>{/each}{#each presentSlots as s,i}<option value={String(s)}>{columnLabel(s,i)}</option>{/each}<option value="end">New column at the end</option><option value="back">New backstory column</option></select></div>
+     <div><label for="beat-col">Chapter</label><select id="beat-col" value={selPlacement?.slot==null?'tray':String(selPlacement.slot)} disabled={!selPlacement} on:change={e=>moveTo(e.currentTarget.value)}><option value="tray">Lane tray</option>{#each backSlots as s,i}<option value={String(s)}>Backstory: {columnLabel(s,i)}</option>{/each}{#each presentSlots as s,i}<option value={String(s)}>{columnLabel(s,i)}</option>{/each}<option value="end">New chapter at the end</option><option value="back">New backstory column</option></select></div>
     </div>
     {#if selPlacement}<label for="beat-time">Time label <small>(optional, free text)</small></label><input id="beat-time" placeholder="e.g. Spring 2187" bind:value={draftLabel} on:blur={saveLabel}/>{/if}
+    {#if selectedChapter}<button class="plain" on:click={()=>openCard(selectedChapter)}>Chapter {selectedChapter.number} · {selectedChapter.title} →</button>{/if}
     <h3>Scene</h3>
     {#if selScene}<p>In <button class="plain" title="Show this scene and its backstory links" on:click={()=>selected=selScene.id}>{selScene.title}</button>{#if selScene.chapter} · read in Ch {selScene.chapter}{/if}</p><button class="chip" on:click={()=>act(()=>api(`/scenes/${selScene.id}/ungroup`,'POST',{beat_id:sel.id}))}>Take out of scene</button>
-    {:else if sel.type==='beat'}<label for="group-with">Make a scene with</label><select id="group-with" on:change={e=>e.currentTarget.value&&group([e.currentTarget.value,sel.id])}><option value="">Choose a beat…</option>{#each (g.beats as any[]).filter(b=>b.type==='beat'&&b.id!==sel.id&&placements.get(b.id)?.slot!=null) as b}<option value={b.id}>{b.title}</option>{/each}</select>
+    {:else if sel.type==='beat'}<label for="group-with">Make a scene with</label><select id="group-with" on:change={e=>e.currentTarget.value&&group([e.currentTarget.value,sel.id])}><option value="">Choose a beat…</option>{#each (g.beats as any[]).filter(b=>b.type==='beat'&&b.id!==sel.id&&placements.get(b.id)?.slot!=null&&(!selectedChapter||placements.get(b.id)?.slot===selectedChapter.slot)) as b}<option value={b.id}>{b.title}</option>{/each}</select>
     {:else}<p class="hint">Events stay loose. Link present beats to them with “because of”.</p>{/if}
     <h3>Because of</h3>
     {#each selLinks.filter((l:any)=>l.label===BECAUSE_OF) as l}<p class="link-row">{linkName(l.to_id)} <button class="plain danger" on:click={()=>removeLink(l.id)}>Remove</button></p>{/each}
@@ -393,7 +438,8 @@
     <h3>Touches</h3>
     {#each selLinks.filter((l:any)=>l.label===TOUCHES) as l}<p class="link-row">{laneByCard.get(l.to_id)?.card.title||'A card'} <button class="plain danger" on:click={()=>removeLink(l.id)}>Remove</button></p>{/each}
     <select aria-label="Add a touches link" on:change={e=>{addLink(TOUCHES,e.currentTarget.value);e.currentTarget.value='';}}><option value="">Also touches lane…</option>{#each lanes.filter(l=>l.id!==selPlacement?.lane_id&&!selLinks.some((x:any)=>x.label===TOUCHES&&x.to_id===l.card_id)) as lane}<option value={lane.card_id}>{lane.card.title}</option>{/each}</select>
-    <div class="foot"><button class="btn ghost" on:click={()=>openCard(sel)}>Open card</button>{#if selPlacement}<button class="chip" on:click={()=>unplace(sel.id)}>Remove from lane</button>{/if}</div>
+    <div class="foot">{#if selectedChapter}<button class="btn" on:click={()=>openCard(selectedChapter)}>Open chapter {selectedChapter.number}</button>{/if}
+     {#if selScene}<button class="chip" on:click={()=>openCard({...selScene,type:'scene'})}>Write scene</button>{:else if !selectedChapter||sel.type==='event'}<button class="btn" on:click={()=>openCard(sel)}>Open card</button>{/if}{#if selPlacement}<button class="chip" on:click={()=>unplace(sel.id)}>Remove from lane</button>{/if}</div>
    {/if}
   </aside>
  {/if}
@@ -416,7 +462,8 @@
 </div>
 
 <style>
- .lanes-page{min-height:100dvh;background:var(--page);color:var(--ink);display:flex;flex-direction:column}
+
+ .lanes-page{height:100dvh;overflow:auto;background:var(--page);color:var(--ink)}
  .lanes-header{padding:22px 32px 16px;border-bottom:1px solid var(--line);background:var(--paper)}
  a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
  h1{font:500 34px var(--serif);margin:6px 0}
@@ -426,8 +473,14 @@
  .error{color:var(--danger);margin-top:10px}
  .empty{padding:32px}.empty-state{margin:48px auto;max-width:560px;text-align:center;padding:0 16px}.empty-state h2{font:500 28px var(--serif)}.empty-state p{color:var(--dim);line-height:1.6}
 
- .board{flex:1;min-height:0;display:flex;flex-direction:column}
- .grid{position:relative;display:grid;overflow:auto;padding:0 24px 18px;align-items:stretch;max-height:68vh}
+ .board{display:flex;align-items:stretch;overflow:clip}
+ .grid{position:relative;display:grid;overflow:auto;padding:0 24px 18px;align-items:stretch;align-content:start;flex:1;min-width:0}
+ .tray-toggle{margin-left:auto}
+ @media(min-width:961px){
+  .lanes-page{display:flex;flex-direction:column}
+  .lanes-header{flex:none}
+  .board{flex:1;min-height:320px}
+ }
  .corner,.colhead{position:sticky;top:0;z-index:3;background:var(--page);font:600 12px var(--ui);color:var(--dim);padding:12px 8px 8px;border-bottom:1px solid var(--line)}
  .corner{left:0;z-index:5}
  .colhead{text-align:center;font:500 13px var(--serif);color:var(--ink)}.colhead.back{color:var(--dim);font-style:italic}
@@ -446,6 +499,7 @@
  .lane-grip{cursor:grab;font-size:16px;color:var(--dim);line-height:1}
  .lanehead.lane-drop{background:var(--accent-soft);outline:1px dashed var(--accent);outline-offset:-2px}
  .lanehead.collapsed{padding-top:6px;padding-bottom:6px}
+ /* Include wrapped beats and the add control in each row’s intrinsic height. */
  .cell{border-bottom:1px solid var(--line);padding:8px 4px;display:flex;flex-direction:column;gap:6px;min-height:72px;position:relative}
  .cell.back{background:color-mix(in srgb,var(--soft) 70%,transparent)}
  .cell.quiet{background-image:repeating-linear-gradient(135deg,transparent 0 7px,color-mix(in srgb,var(--line) 55%,transparent) 7px 8px)}
@@ -464,28 +518,37 @@
  .beat.tp{border-style:dashed}
  .beat.tp b{overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;line-clamp:3;-webkit-box-orient:vertical}
  .ghost{border:1px dashed var(--line);background:transparent;color:var(--dim);border-radius:var(--radius-s);padding:5px 8px;font:italic 12px var(--serif);text-align:left}
- .add{align-self:center;margin:auto;border:1px dashed transparent;background:none;color:var(--dim);width:30px;height:30px;border-radius:50%;font-size:18px;opacity:0}
- .cell:hover .add,.add:focus-visible{opacity:1;border-color:var(--line)}
- .bracket{pointer-events:none;position:relative;z-index:2;margin:4px 0 4px -2px;border-left:2px solid var(--dim);border-radius:6px 0 0 6px}
- .bracket.collision{border-left-color:var(--accent)}
- .bracket-label{pointer-events:auto;position:absolute;top:-2px;left:-2px;transform:translateY(-100%);max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0;background:var(--page);color:var(--dim);font:600 10.5px var(--ui);padding:0 4px;cursor:grab}
- .bracket.collision .bracket-label{color:var(--accent)}
- .bracket-label.selected{color:var(--ink);text-decoration:underline}
+ .add{align-self:flex-start;color:var(--accent);margin-top:3px}
+ .cell{min-width:0;overflow-wrap:anywhere}
+ .cell>*{flex-shrink:0}
+ .scene-label{font:600 12px var(--ui);color:var(--accent);background:none;border:0;text-align:left;cursor:grab;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .endhead{padding-top:20px;font-size:16px}
+ .endhead small{display:block;color:var(--dim);font:12px var(--ui);margin-top:8px}
+ .colhead [draggable]{cursor:grab}
  .layout{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 6px}
  .layout .chip{font-size:11.5px;padding:2px 8px}
  .scene-title{font:500 20px var(--serif);margin:2px 0 4px}
  .scene-beats{margin:0;padding-left:18px;font-size:13.5px}
  .lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;overflow:visible}.lines line{stroke:var(--accent);stroke-width:1.5;stroke-dasharray:4 3}
 
- .tray{border-top:1px solid var(--line);background:var(--paper);padding:14px 32px 28px}
+ .tray{--tray-width:clamp(248px,22vw,340px);flex:0 0 var(--tray-width);min-width:0;overflow:auto;overscroll-behavior:contain;border-left:1px solid var(--line);background:var(--paper);padding:0 14px 24px;overflow-wrap:anywhere}
+ .tray-head{position:sticky;top:0;background:var(--paper);padding:14px 0 4px;z-index:2}
+ .tray-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
+ .tray-group{min-width:0}
+ .tray-group .beat{overflow-wrap:anywhere}
+ .tray-closed{visibility:hidden;pointer-events:none}
+ @media(min-width:961px){.tray-closed{margin-right:calc(-1 * var(--tray-width))}}
+ @media(prefers-reduced-motion:no-preference){
+  .tray{transition:margin-right var(--panel-motion),translate var(--panel-motion),visibility var(--panel-motion)}
+ }
  .tray h2{font:500 20px var(--serif);margin:0}.hint{color:var(--dim);font-size:12.5px;margin:4px 0 10px}
- .tray-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+ .tray-groups{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
  .tray-group{border:1px solid var(--line);border-radius:var(--radius);padding:10px;display:flex;flex-direction:column;gap:6px;background:var(--soft);min-height:70px}
  .tray-group h3{display:flex;gap:6px;align-items:center;font:italic 500 14px var(--serif);margin:0 0 2px}.tray-group h3 .dot{margin-top:0}
  .none{color:var(--dim);font-size:12px;margin:0}
 
  .inspector{position:fixed;right:16px;top:16px;bottom:16px;width:min(360px,calc(100vw - 32px));overflow:auto;z-index:20;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-lg);padding:16px 18px;display:flex;flex-direction:column;gap:6px}
- .inspector .close{align-self:flex-end}.kicker{font:600 12px var(--ui);color:var(--dim);margin:0}
+ .inspector-top{display:flex;align-items:center;gap:12px}.inspector .close{margin-left:auto}.kicker{font:600 12px var(--ui);color:var(--dim);margin:0}
  .inspector h3{font:italic 500 15px var(--serif);margin:12px 0 2px;padding-bottom:4px;border-bottom:1.5px solid var(--rule)}
  .inspector label,.dialog-body label{font-size:12.5px;font-weight:600;margin-top:6px}
  .inspector input,.inspector textarea,.inspector select,.dialog-body input,.dialog-body select,.dialog-body textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:var(--radius-s);background:var(--paper);color:var(--ink);font:inherit}
@@ -500,6 +563,11 @@
  .phone{padding:16px;display:flex;flex-direction:column;gap:8px}.phone select{padding:10px;border:1px solid var(--line);border-radius:var(--radius-s);background:var(--paper);color:var(--ink);font:inherit}
  .phone-cols{list-style:none;padding:0;margin:8px 0;display:flex;flex-direction:column;gap:10px}.phone-cols li{display:flex;flex-direction:column;gap:6px}
  .col-label{font:600 12px var(--ui);color:var(--dim)}.phone-divider{font:600 12px var(--ui);color:var(--dim);border-top:1.5px dashed var(--rule);padding-top:6px}
- .phone h3{font:italic 500 16px var(--serif);margin:12px 0 0}.tray-items{display:flex;flex-direction:column;gap:6px}
+ @media(max-width:960px){
+  .board{display:block}
+  .tray{position:fixed;inset:0 0 0 auto;width:min(360px,94vw);z-index:15;box-shadow:var(--shadow-lg)}
+  .tray-closed{translate:105% 0}
+  .tray-title button{min-height:44px}
+ }
  @media(max-width:960px){.lanes-header{padding:16px}h1{font-size:28px}.inspector{top:auto;max-height:70dvh;left:8px;right:8px;width:auto;bottom:8px}}
 </style>

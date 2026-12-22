@@ -1,3 +1,11 @@
+import {memory} from '$lib/server/ai/theatre-memory';
+import {outline,createPlannedScene} from '$lib/server/ai/theatre-outline';
+import {trace} from '$lib/server/ai/theatre-trace';
+import {theatreBatch} from '$lib/server/ai/theatre-batch';
+import {confirmChanges,retarget} from '$lib/server/ai/theatre-approval';
+import {objective} from '$lib/server/ai/theatre-objectives';
+import {theatreAction} from '$lib/server/ai/theatre-actions';
+import {placement} from '$lib/theatre-plan';
 import {handleGroups} from '$lib/server/groups/api';
 import {migratePlots} from '$lib/server/db/plot-migration';
 import { handleSubplots } from '$lib/server/subplots/api';
@@ -17,6 +25,14 @@ const laneResponse=await handleLanes(event);if(laneResponse)return laneResponse;
 const styleResponse=await handleStyle(event);if(styleResponse)return styleResponse;
 const groupResponse=await handleGroups(request,url.pathname.slice(5).split('/'));if(groupResponse)return groupResponse;
 if(kind==='novels'){
+ if(id&&action==='memory'&&['GET','POST'].includes(method))return memory(id,method==='POST'?await body():undefined);
+ if(id&&action==='plot-outline'&&['GET','POST'].includes(method))return outline(id,method==='POST'?await body():undefined);
+ if(id&&action==='trace'&&['GET','POST'].includes(method))return trace(id,method==='POST'?await body():undefined);
+ if(id&&action==='theatre-batch'&&method==='POST')return theatreBatch(id,await body());
+ if(id&&action==='retarget'&&method==='POST')return retarget(id,await body());
+ if(id&&action==='confirm-changes'&&method==='POST')return confirmChanges(id,await body());
+ if(id&&action==='objective'&&['GET','POST'].includes(method))return await objective(id,url.searchParams.get('scope')||'world',method==='POST'?await body():undefined);
+ if(id&&action==='theatre-actions'&&method==='POST')return await theatreAction(id,await body(),url,handleAI)??json({error:'Unknown action'},400);
  if(!id&&method==='GET')return json(db.prepare('SELECT * FROM novels ORDER BY COALESCE(last_opened_at,updated_at) DESC').all());
  if(!id&&method==='POST'){const d=await body();if(d.title!==undefined&&typeof d.title!=='string')throw new CoreError(400,'title must be text');return json(db.transaction(()=>{const novel={id:ulid(),title:d.title||'Untitled novel',tagline:'a novel in progress',created_at:Date.now(),updated_at:Date.now(),last_opened_at:Date.now()};db.prepare('INSERT INTO novels(id,title,tagline,created_at,updated_at,last_opened_at) VALUES(@id,@title,@tagline,@created_at,@updated_at,@last_opened_at)').run(novel);const premiseCard=d.premise?createCard(novel.id,{type:'premise',title:'Premise',body:d.premise}):undefined;return{novel,premiseCard};})(),201);}
  if(id&&!action&&method==='GET')return json(getNovel(id));
@@ -29,6 +45,18 @@ if(kind==='novels'){
   const prose=new Map((db.prepare('SELECT p.scene_id,p.text FROM scene_prose p JOIN cards c ON c.id=p.scene_id WHERE c.novel_id=?').all(id) as any[]).map(p=>[p.scene_id,p.text]));
   const textValues=(value:any):string[]=>typeof value==='string'?[value]:value&&typeof value==='object'?Object.values(value).flatMap(textValues):[];
   return json(listCards(id).flatMap(c=>{const text=[c.title,c.type,c.subtype,...textValues(c.aliases),c.body,...textValues(c.fields),prose.get(c.id)||''].join('\n');const at=text.toLowerCase().indexOf(query);return at<0?[]:[{id:c.id,title:c.title,type:c.type,subtype:c.subtype,snippet:(at>70?'…':'')+text.slice(Math.max(0,at-70),at+query.length+150)+(at+query.length+150<text.length?'…':'')}];}));
+ }
+ if(action==='rule-worlds'&&method==='GET')return json(db.prepare("SELECT id,title,type FROM cards WHERE novel_id=? AND type IN ('setting','group') ORDER BY title COLLATE NOCASE,id").all(id));
+ if(action==='place-scene'&&method==='POST'){
+  const {after,before,plan}=placement.parse(await body());
+  return json(db.transaction(()=>{
+   const left=getCard(after);
+   if(left.novel_id!==id||left.type!=='scene'||!left.parent_id)throw new CoreError(400,'Choose a chapter scene.');
+   const siblings=db.prepare("SELECT id FROM cards WHERE parent_id=? AND type='scene' ORDER BY position,id").all(left.parent_id) as {id:string}[];
+   const next=siblings[siblings.findIndex(c=>c.id===after)+1]?.id??null;
+   if(next!==before)throw new CoreError(409,'Scene order changed. Reload before placing a new scene.');
+   return {card:createPlannedScene(id,left.parent_id,plan,after)};
+  })(),201);
  }
  if(action==='cards'&&method==='GET')return json(listCards(id,url.searchParams.get('section')||undefined));
  if(action==='cards'&&method==='POST')return json({card:createCard(id,await body())},201);

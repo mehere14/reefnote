@@ -1,4 +1,5 @@
 <script lang="ts">
+ import {panelMotion} from '$lib/panel-motion';
  import {api} from '$lib/api';
  export let novelId:string;
  export let scope:string;
@@ -22,7 +23,7 @@
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.6 7.4M3 4v7h7M12 7v5l3 2"/></svg>
  </button>
  {#if open}
- <section class="history-panel" aria-label="Previous chats">
+ <section transition:panelMotion class="history-panel" aria-label="Previous chats">
   <header><strong>Chat history</strong><button aria-label="Close chat history" on:click={()=>{open=false;trigger?.focus();}}>×</button></header>
   <p>Reopen a conversation to continue it. Your current chat will be saved here.</p>
   {#if error}<p role="alert">{error}</p>{/if}

@@ -316,6 +316,10 @@ details>summary:hover{color:var(--accent)}
 .hint{display:flex;gap:6px;flex-wrap:wrap;padding:0 34px}
 .dock>.starter-prompts{padding:8px 18px 0;gap:6px}
 .starter-prompts .chip{padding:6px 10px;border-radius:20px;background:var(--soft);font-size:11px;font-weight:500;color:var(--dim)}
+.context-entry{padding:7px 0;line-height:1.5;overflow-wrap:anywhere}
+.context-entry+.context-entry{border-top:1px solid var(--line)}
+.context-entry strong{color:var(--ink)}
+.context-reason{color:var(--accent);margin-top:2px}
 .context-used{padding:0 34px;font-size:12px;color:var(--dim)}
 .composer{display:flex;gap:10px;padding:12px 34px 14px;align-items:flex-end}
 .composer>.editor-frame{flex:1}
@@ -399,8 +403,10 @@ dialog::backdrop{background:var(--scrim)}
 .request-log td:first-child{min-width:170px;overflow-wrap:anywhere}
 
 /* ─── Workspace layout: contents rail · editor · co-writer ─────────────── */
-.workspace{grid-template-columns:240px minmax(0,1fr);position:relative}
-.workspace .main{display:grid;grid-template-columns:minmax(320px,1fr) minmax(300px,var(--chat-width,420px));grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+/* Keep track counts stable so adjacent panes share the space during a toggle. */
+:root{--panel-motion:220ms cubic-bezier(.22,.75,.25,1)}
+.workspace{grid-template-columns:240px minmax(0,1fr);position:relative;overflow:clip}
+.workspace .main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,min(var(--chat-width,420px),100% - 320px));grid-template-rows:auto minmax(0,1fr);overflow:hidden}
 .editor-pane{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0}
 .workspace .editor-pane{grid-column:1;grid-row:2;overflow:hidden}
 .workspace .head{padding:16px 28px 10px}
@@ -475,6 +481,17 @@ dialog::backdrop{background:var(--scrim)}
 .workspace .thread{flex:1;min-height:80px;padding:16px 22px;scrollbar-gutter:stable}
 .workspace .dock:has(.cowriter-composer) .thread{min-height:0}
 .workspace .thread:empty{display:block}
+.workspace .dock{container:chat / inline-size}
+/* The resizable sidebar ends at 700px. Keep wider conversations in one reading column. */
+@container chat (width > 700px){
+ .workspace .thread,.workspace-chat-heading,.workspace .conversation-heading{
+  padding-inline:max(22px, (100% - 64rem) / 2);
+ }
+ .workspace .dock .cowriter-composer{margin-inline:max(18px, (100% - 64rem) / 2)}
+ .workspace .msg{max-width:100%}
+ .workspace .msg.ai{font-size:clamp(17px, 1rem + .2cqi, 20px)}
+ .workspace .msg.me{max-width:75%;font-size:clamp(15px, .875rem + .2cqi, 18px)}
+}
 .workspace .composer{padding:12px 18px;flex:none}
 .workspace .hint,.workspace .context-used,.workspace .style-used,.workspace .style-context,.workspace .chat-context,.workspace .chat-context-options>summary{padding-left:22px;padding-right:22px}
 .workspace .card-suggestion-controls{margin-left:18px;margin-right:18px}
@@ -493,17 +510,32 @@ dialog::backdrop{background:var(--scrim)}
 .editor-tabs button{padding:7px 22px;border:1px solid var(--line);border-radius:var(--radius-s);background:var(--paper);font-weight:600;color:var(--dim)}
 .editor-tabs button:hover{color:var(--ink)}
 .editor-tabs button[aria-selected=true]{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
-.workspace .side{display:none;position:absolute;right:0;top:0;bottom:0;width:min(540px,90%);z-index:6;box-shadow:var(--shadow-lg)}
-.workspace.details-open .side{display:flex}
+.workspace .side{position:absolute;right:0;top:0;bottom:0;width:min(540px,90%);z-index:6;box-shadow:var(--shadow-lg)}
+@media(min-width:961px){
+ .workspace:not(.details-open) .side{visibility:hidden;pointer-events:none;translate:105% 0}
+ .workspace.nav-collapsed{grid-template-columns:0px minmax(0,1fr)}
+ .workspace.chat-collapsed .main{grid-template-columns:minmax(0,1fr) minmax(0,0px)}
+ .workspace.main-collapsed .main{grid-template-columns:minmax(0,1fr) minmax(0,100%)}
+ /* Clip sliding panes at the workspace boundaries instead of crushing their content. */
+ .workspace .rail{width:100%;min-width:var(--rail-width,240px);justify-self:end}
+ .workspace .editor-pane{width:100%;min-width:280px;justify-self:end}
+ .workspace .dock{min-width:300px}
+ .workspace.nav-collapsed .rail,.workspace.main-collapsed .editor-pane,.workspace.chat-collapsed .dock{
+  visibility:hidden;opacity:0;pointer-events:none;translate:-24px 0
+ }
+ .workspace.chat-collapsed .dock{translate:24px 0}
+ .workspace.main-collapsed .dock{border-left:0}
+ .workspace.main-collapsed .workspace-chat-divider{display:none}
+}
+@media(prefers-reduced-motion:no-preference){
+ .workspace,.workspace .main{transition:grid-template-columns var(--panel-motion)}
+ .workspace .main:has(.dock.resizing){transition:none}
+ .workspace .side,.workspace .rail,.workspace .dock,.workspace .editor-pane{
+  transition:translate var(--panel-motion),opacity var(--panel-motion),visibility var(--panel-motion)
+ }
+}
 .drawer-close{align-self:flex-end;margin:12px}
-.workspace.nav-collapsed{grid-template-columns:0 minmax(0,1fr)}
-.workspace.nav-collapsed .rail{visibility:hidden;overflow:hidden}
-.workspace.chat-collapsed .main{grid-template-columns:minmax(0,1fr)}
-.workspace.chat-collapsed .dock{display:none}
-.workspace.main-collapsed .main{grid-template-columns:minmax(0,1fr)}
-.workspace.main-collapsed .editor-pane{display:none}
-.workspace.main-collapsed .dock{grid-column:1;border-left:0}
-.workspace.main-collapsed .workspace-chat-divider{display:none}
+
 .workspace .cm-scroller{max-height:none}
 .workspace .grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
 .workspace .card .snip{overflow-wrap:anywhere}
@@ -520,8 +552,8 @@ dialog::backdrop{background:var(--scrim)}
 /* ─── Responsive ───────────────────────────────────────────────────────── */
 .mob{display:none}
 @media(min-width:961px) and (max-width:1200px){
-  .workspace{grid-template-columns:210px minmax(0,1fr)}
-  .workspace .main{grid-template-columns:minmax(280px,1fr) minmax(300px,35%)}
+  .workspace{--rail-width:210px;grid-template-columns:var(--rail-width) minmax(0,1fr)}
+  .workspace .main{grid-template-columns:minmax(0,1fr) minmax(0,max(300px,35%))}
   .workspace .head,.workspace .scroll{padding-left:18px;padding-right:18px}
   .workspace-toolbar{gap:4px}
   .workspace-toolbar .chip{padding:5px 8px}
@@ -552,19 +584,16 @@ dialog::backdrop{background:var(--scrim)}
   .card-suggestion-controls{margin-left:16px;margin-right:16px}
 
   .workspace{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
-  .workspace .rail{visibility:visible;grid-column:1}
-  .workspace .main{display:none;grid-column:1;grid-row:1;min-width:0}
-  .workspace[data-mob=main] .main,.workspace[data-mob=chat] .main{display:flex}
-  .workspace[data-mob=main] .editor-pane{display:flex}
-  .workspace[data-mob=chat] .workspace-toolbar{display:none}
-  .workspace[data-mob=main] .dock{display:none}
-  .workspace[data-mob=chat] .editor-pane{display:none}
-  .workspace[data-mob=chat] .dock{display:flex;border-left:0;flex:1}
+  .workspace .main{display:flex;grid-column:1;grid-row:1;min-width:0}
+  .workspace .rail,.workspace .side{display:flex;position:relative;grid-column:1;grid-row:1;width:100%;box-shadow:none;z-index:6}
+  .workspace .dock{position:absolute;inset:0;display:flex;border-left:0;z-index:4}
   .workspace .workspace-chat-divider{display:none}
-  .workspace .side{position:relative;width:100%;box-shadow:none;grid-column:1;grid-row:1}
-  .workspace.details-open .side{display:none}
-  .workspace[data-mob=side] .side{display:flex}
-  .workspace[data-mob=rail] .rail{display:flex}
+  .workspace:not([data-mob=rail]) .rail{visibility:hidden;translate:-105% 0;pointer-events:none}
+  .workspace:not([data-mob=side]) .side,.workspace:not([data-mob=chat]) .dock{visibility:hidden;translate:105% 0;pointer-events:none}
+  .workspace:not([data-mob=main]) :is(.editor-pane,.workspace-toolbar){visibility:hidden;pointer-events:none}
+  @media(prefers-reduced-motion:no-preference){
+   .workspace .workspace-toolbar{transition:visibility var(--panel-motion)}
+  }
   .workspace .mob{grid-column:1;grid-row:2}
   .workspace.nav-collapsed{grid-template-columns:minmax(0,1fr)}
   .workspace-toolbar>button:nth-child(-n+3),.workspace-toolbar .tb-sep{display:none}
@@ -582,3 +611,17 @@ dialog::backdrop{background:var(--scrim)}
 .link-predicate{padding:0 16px;border-left:2px solid var(--accent);margin-left:16px}
 .dlg .link-predicate label{margin-top:0}
 .link-predicate .chip{margin-top:10px}
+
+/* Crossfade the workspace in place. Only the incoming view moves slightly. */
+@media(prefers-reduced-motion:no-preference){
+ .workspace .editor-pane{view-transition-name:story-view}
+ .lanes-page .board{view-transition-name:lane-board}
+ ::view-transition-group(*){animation-duration:170ms}
+ ::view-transition-old(root){animation:story-out 150ms ease-out both}
+ ::view-transition-old(story-view),::view-transition-old(lane-board){animation:story-out 170ms ease-out both}
+ ::view-transition-new(root){animation:story-in 150ms ease-out both}
+ ::view-transition-new(story-view),::view-transition-new(lane-board){animation:story-in 170ms ease-out both,story-arrive 170ms cubic-bezier(.22,.75,.25,1) both}
+ @keyframes story-out{to{opacity:0}}
+ @keyframes story-in{from{opacity:0}}
+ @keyframes story-arrive{from{transform:translateY(5px)}}
+}

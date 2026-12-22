@@ -1,5 +1,8 @@
 import db from '../db';
 import {ulid} from 'ulid';
+import {selectionMarker} from '../../theatre';
+/** SQL filter for story conversation. Omits the private approval-interpretation turns. */
+export const storyMessages="(turn_id IS NULL OR turn_id NOT IN (SELECT turn_id FROM messages WHERE role='user' AND turn_id IS NOT NULL AND text LIKE '"+selectionMarker+"%'))";
 export function activeChat(novel:string,scope:string):any {
  return db.prepare('SELECT * FROM chats WHERE novel_id=? AND scope=? AND archived_at IS NULL').get(novel,scope);
 }

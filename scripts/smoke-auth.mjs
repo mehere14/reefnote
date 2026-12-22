@@ -1,5 +1,5 @@
+import {base} from './test-server.mjs';
 import assert from 'node:assert/strict';
-const base = 'http://127.0.0.1:4320';
 const denied = await fetch(`${base}/api/novels`);
 assert.equal(denied.status, 401);
 const wrong = await fetch(`${base}/login`, {method:'POST',headers:{origin:base,'content-type':'application/x-www-form-urlencoded'},body:'password=wrong',redirect:'manual'});

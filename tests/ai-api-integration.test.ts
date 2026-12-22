@@ -145,17 +145,23 @@ describe('chapter workspace conversations and references',()=>{
   await json('POST',`novels/${n.id}/chats`,{scope:chapter.id});
   expect((await json('GET',`novels/${n.id}/messages?scope=${chapter.id}`)).body).toEqual([]);
  });
- it('stores pins across archived conversations and prevents cross-novel pins',async()=>{
+ it('isolates pins by active chat, restores them on resume and prevents cross-novel pins',async()=>{
   const n=await configuredNovel();mockProvider('A useful scene reference.',{suggestions:[]});await turn(n.id);
   const m=(await json('GET',`novels/${n.id}/messages?scope=characters`)).body.find((m:any)=>m.role==='assistant');
   expect((await json('PUT',`novels/${n.id}/pins/${m.id}`)).status).toBe(200);
   await json('PUT',`novels/${n.id}/pins/${m.id}`);
+  const pins=async(scope='characters')=>(await json('GET',`novels/${n.id}/pins?scope=${scope}`)).body.map((p:any)=>p.id);
+  expect(await pins()).toEqual([m.id]);
+  expect(await pins('plots')).toEqual([]);
+  expect((await json('GET',`novels/${n.id}/pins`)).status).toBe(400);
   await json('POST',`novels/${n.id}/chats`,{scope:'characters'});
-  expect((await json('GET',`novels/${n.id}/pins`)).body.map((p:any)=>p.id)).toEqual([m.id]);
+  expect(await pins()).toEqual([]);
+  await json('POST',`novels/${n.id}/chats/${m.chat_id}/resume`);
+  expect(await pins()).toEqual([m.id]);
   const other=(await json('POST','novels',{title:'Other'})).body.novel;
   expect((await json('PUT',`novels/${other.id}/pins/${m.id}`)).status).toBe(404);
   await json('DELETE',`novels/${n.id}/pins/${m.id}`);
-  expect((await json('GET',`novels/${n.id}/pins`)).body).toEqual([]);
+  expect(await pins()).toEqual([]);
  });
  it('rejects unrelated conversation destinations',async()=>{
   const n=await configuredNovel();const a=(await json('POST',`novels/${n.id}/cards`,{type:'chapter',title:'A'})).body.card;const b=(await json('POST',`novels/${n.id}/cards`,{type:'chapter',title:'B'})).body.card;
@@ -201,4 +207,127 @@ it('keeps profile fields together when Suggest cards updates one character and c
  expect(profile(mira.id)).toEqual({keepsake:'Compass',likes:'Rain',dislikes:'Crowds',food:'Mangoes',voice:'### Dialogue\nWhispers.'});
  const jo=db.prepare('SELECT id FROM cards WHERE novel_id=? AND title=?').get(n.id,'Jo') as {id:string};
  expect(profile(jo.id)).toEqual({likes:'Chess'});
+});
+
+it('sends the original and revised drafts verbatim on a follow-up',async()=>{
+ const n=await configuredNovel();
+ const card=(await json('POST',`novels/${n.id}/cards`,{type:'character',title:'Mira'})).body.card;
+ const original='Opening paragraph.\n\n'.repeat(620)+'“Original final line.”';
+ const revision='Revised paragraph.\n\n'.repeat(420)+'“Revised final line.”';
+ const question='Compare both endings and keep the original dialogue.';
+ for(const [text,reply] of [['Draft a story',original],['Change the names',revision],[question,'Compared']]){
+  mockProvider(reply,{suggestions:[]});
+  const turn=await json('POST',`novels/${n.id}/turns`,{scope:card.id,flow:'card_chat',text});
+  await(await request('GET',`turns/${turn.body.turnId}/stream`)).text();
+ }
+ const prompt=received.at(-1)!.body.messages[1].content;
+ expect(prompt).toContain(original+'\n\nuser: Change the names\n\nassistant: '+revision);
+ expect(prompt.split(question)).toHaveLength(2);
+});
+
+it('lists local settings and groups and saves rule scope without crossing novels',async()=>{
+ const novel=await configuredNovel(),other=await configuredNovel();
+ const create=async(id:string,type:string,title:string)=>(await json('POST',`novels/${id}/cards`,{type,title})).body.card;
+ const world=await create(novel.id,'setting','Bay'),group=await create(novel.id,'group','Crew');
+ const rule=await create(novel.id,'rule','Tides'),foreign=await create(other.id,'setting','Island');
+ const options=await json('GET',`novels/${novel.id}/rule-worlds`);
+ expect(options.body.map((c:any)=>c.id)).toEqual([world.id,group.id]);
+ const patch=(ruleScope:string,baseRev:number)=>json('PATCH',`cards/${rule.id}`,{baseRev,fields:{ruleScope}});
+ expect((await patch(foreign.id,rule.rev)).status).toBe(400);
+ const assigned=await patch(world.id,rule.rev);
+ expect(assigned.body.card.fields.ruleScope).toBe(world.id);
+ expect((await patch('general',assigned.body.card.rev)).body.card.fields.ruleScope).toBe('general');
+});
+
+it('streams and saves a warning when a draft exceeds the available context',async()=>{
+ const n=await configuredNovel();
+ const card=(await json('POST',`novels/${n.id}/cards`,{type:'character',title:'Mira'})).body.card;
+ for(const [text,reply] of [['Draft','Long prose. '.repeat(9000)],['Revise','Response']]){
+  mockProvider(reply,{suggestions:[]});
+  const turn=await json('POST',`novels/${n.id}/turns`,{scope:card.id,flow:'card_chat',text});
+  const stream=await(await request('GET',`turns/${turn.body.turnId}/stream`)).text();
+  if(text==='Revise')expect(stream).toContain('1 earlier message');
+ }
+ const messages=(await json('GET',`novels/${n.id}/messages?scope=${card.id}`)).body;
+ expect(messages[1].history_warning).toBeNull();
+ expect(messages[3].history_warning).toContain('1 earlier message');
+});
+
+it('sends recent messages and current cards only, sharing identical context across replies',async()=>{
+ const n=await configuredNovel();
+ const card=(await json('POST',`novels/${n.id}/cards`,{type:'object',title:'Map',body:'OLD MAP FACT'})).body.card;
+ mockProvider('Earlier assistant reply.',{suggestions:[]});
+ async function ask(text:string){
+  const {turnId}= (await json('POST',`novels/${n.id}/turns`,{scope:card.id,flow:'card_chat',text})).body;
+  const events=await(await request('GET',`turns/${turnId}/stream`)).text();
+  expect(events).toContain('event: done');
+  return turnId;
+ }
+ const first=await ask('First user question.');
+ expect(received[0].body.messages.at(-1).content).toContain('OLD MAP FACT');
+ expect((await json('PATCH',`cards/${card.id}`,{baseRev:card.rev,body:'CURRENT MAP FACT WITH EXTRA DETAILS'})).status).toBe(200);
+ const second=await ask('Second user question.');
+ const prompt=received.at(-1)!.body.messages.at(-1).content;
+ expect(prompt).toContain('First user question.');
+ expect(prompt).toContain('Earlier assistant reply.');
+ expect(prompt).toContain('CURRENT MAP FACT WITH EXTRA DETAILS');
+ expect(prompt).not.toContain('OLD MAP FACT');
+ const third=await ask('Third user question.');
+ const row=(id:string)=>db.prepare('SELECT card_set,context_manifest FROM turns WHERE id=?').get(id) as any;
+ expect(row(second).card_set).toBeTruthy();
+ expect(row(second).context_manifest).toBe('[]');
+ expect(row(second).card_set).toBe(row(third).card_set);
+ expect(row(first).card_set).not.toBe(row(second).card_set);
+ const read=async(id:string)=>(await json('GET',`turns/${id}`)).body.context_manifest;
+ expect(await read(second)).toEqual(await read(third));
+ expect((await read(first))[0].tokens).toBeLessThan((await read(second))[0].tokens);
+ const stored=db.prepare('SELECT data FROM context_sets WHERE id=?').get(row(second).card_set) as any;
+ const {inflateRawSync}=await import('node:zlib');
+ expect(inflateRawSync(stored.data).toString()).not.toContain('CURRENT MAP FACT');
+ db.prepare("UPDATE turns SET card_set=NULL,context_manifest=? WHERE id=?").run(JSON.stringify([{card_id:card.id,form:'full',tokens:10,reason:'Legacy card'}]),second);
+ expect((await read(second))[0].reason).toBe('Legacy card');
+ expect((await read(third))[0].title).toBe('Map');
+});
+
+it('does not accept a partial Gemini draft as a completed scene',async()=>{
+ const n=await configuredNovel();
+ await json('PUT','settings',{provider:'google',apiKey:KEY,modelWrite:'gemini-4-neon',modelStruct:'mock'});
+ const chapter=(await json('POST',`novels/${n.id}/cards`,{type:'chapter',title:'Arrival'})).body.card;
+ const scene=(await json('POST',`novels/${n.id}/cards`,{type:'scene',title:'Landing',parentId:chapter.id})).body.card;
+ vi.stubGlobal('fetch',vi.fn(async()=>new Response('data: '+JSON.stringify({
+  candidates:[{content:{parts:[{text:'She reached for the'}]},finishReason:'MAX_TOKENS'}],
+  usageMetadata:{thoughtsTokenCount:64513,candidatesTokenCount:1023}
+ }))));
+ const turn=await json('POST',`novels/${n.id}/turns`,{scope:scene.id,flow:'draft',text:'Draft'});
+ const stream=await(await request('GET',`turns/${turn.body.turnId}/stream`)).text();
+ expect(stream).toContain('event: error');
+ expect(stream).toContain('incomplete scene');
+ expect(stream).toContain('65,536-token output limit (MAX_TOKENS)');
+ expect(stream).toContain('64,513 tokens for thinking and 1,023 for text');
+ expect(db.prepare("SELECT id FROM messages WHERE turn_id=? AND role='assistant'").get(turn.body.turnId)).toBeUndefined();
+});
+
+it('allows a complete Neon chapter scene after 7,169 thinking tokens',async()=>{
+ const n=await configuredNovel();
+ await json('PUT','settings',{provider:'google',apiKey:KEY,modelWrite:'models/gemini-4-neon',modelStruct:'mock'});
+ const chapter=(await json('POST',`novels/${n.id}/cards`,{type:'chapter',title:'Harbor'})).body.card;
+ await json('POST',`novels/${n.id}/cards`,{type:'scene',title:'Departure',parentId:chapter.id});
+ const configs:any[]=[];
+ const prose='She cast off. '.repeat(710)+'The harbor disappeared.';
+ vi.stubGlobal('fetch',vi.fn(async(_url,init)=>{
+  const config=JSON.parse(init.body).generationConfig;
+  configs.push(config);
+  const fits=config.maxOutputTokens>=7169+2470;
+  return new Response('data: '+JSON.stringify({
+   candidates:[{content:{parts:[{text:fits?prose:'She cast'}]},finishReason:fits?'STOP':'MAX_TOKENS'}],
+   usageMetadata:{promptTokenCount:10205,thoughtsTokenCount:7169,candidatesTokenCount:fits?2470:1023}
+  }));
+ }));
+ const turn=await json('POST',`novels/${n.id}/turns`,{scope:chapter.id,flow:'chapter_draft',text:'Draft this chapter'});
+ const stream=await(await request('GET',`turns/${turn.body.turnId}/stream`)).text();
+ expect(configs).toHaveLength(1);
+ expect(configs[0]).toMatchObject({maxOutputTokens:65536,thinkingConfig:{thinkingLevel:'MEDIUM'}});
+ expect(stream).toContain('event: done');
+ const msg=db.prepare("SELECT text FROM messages WHERE turn_id=? AND role='assistant'").get(turn.body.turnId) as any;
+ expect(msg.text).toContain(prose);
 });

@@ -8,10 +8,14 @@ let boot: Promise<void> | undefined;
 function initialize() {
   return boot ||= (async () => {
     await import('$lib/server/db');
+    (await import('$lib/server/lanes/chapters')).migrateColumns();
     const {secretKey} = await import('$lib/server/crypto');
     secretKey();
     const {startQueue} = await import('$lib/server/queue');
     startQueue();
+    (await import('$lib/server/ai/theatre-objectives')).recoverInvestigations();
+    (await import('$lib/server/ai/theatre-outline')).recoverOutlines();
+    (await import('$lib/server/ai/theatre-trace')).recoverTraces();
     const {backfillSceneSummaries}=await import('$lib/server/subplots/indexing');
     backfillSceneSummaries();
   })();

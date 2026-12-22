@@ -633,7 +633,7 @@ A full page with **← Back to Reefnote** (returns to the novel it was opened fr
   - **Base URL**: shown for Ollama, OpenAI-compatible, and OpenRouter.
   - **Writing model** and **Structuring model**: text inputs with suggestions from the provider's model list (§10.2).
   - Help line: "Writing model drafts prose and ideas. Structuring model turns responses into card suggestions; a smaller, cheaper model is fine."
-  - **Advanced** (collapsed): **Context budget** (the form pre-fills 32,000 tokens and saves it; the server falls back to 60,000 when unset, §7.5), **Style allocation** (soft limit, default 2,000, range 100–20,000, §15.3), **Writing temperature** (default 0.9), **Structuring temperature** (default 0).
+  - **Advanced** (collapsed): **Context budget** (Gemini 4 Neon recommends 900,000 tokens. Other models retain the 32,000 form default and 60,000 server fallback, §7.5), **Style allocation** (soft limit, default 2,000, range 100–20,000, §15.3), **Writing temperature** (default 0.9), **Structuring temperature** (default 0).
   - **Test connection** ("Connected. Both models respond." or the provider's error), **Cancel**, **Save settings**.
 - **AI prompts**: a selector over every prompt (shared writing instructions, conversation without card context, card structuring, continuity summaries, JSON instructions, connection test, and one per writing action), marked "· Modified" when changed. **View default instructions** shows the built-in text. **Save prompt**, **Reset this prompt**, **Reset all prompts**. Saved prompts persist in `settings` and apply to future requests.
 - **Style library** (§15.4).
@@ -726,7 +726,7 @@ POST   /api/turns/:turnId/retry-structure      → reruns pass 2 only → {sugge
 GET    /api/novels/:id/chats                   → all chats, newest first (active and archived)
 GET    /api/novels/:id/chats/:chatId           → {chat, messages}
 POST   /api/novels/:id/chats {scope}           → starts a new active chat, archiving the old one (409 while a turn runs)
-GET    /api/novels/:id/pins                    → pinned assistant messages, newest pin first
+GET    /api/novels/:id/pins?scope=…            → active chat’s pinned assistant messages, newest pin first
 PUT    /api/novels/:id/pins/:messageId         → pin
 DELETE /api/novels/:id/pins/:messageId         → unpin
 ```
@@ -906,11 +906,13 @@ Priorities: P0 = always included (truncate only as last resort), P1 = high, P2 =
 | `beats` | self (scene full), children, cast_of_scene | ancestors, threads_of | rules | rejections |
 | `payoff` | self (setup beat), ancestors | story_so_far, list of later chapters/scenes `digest` | threads_of | rejections |
 | `escapes` / `earned` | self (trap fields), ancestors | cast_of_scene, linked (objects/rules), story_so_far (to find earlier setups) | rules | — |
-| `draft` | self (plan), children (beats full), cast_of_scene, prev_scene_tail | ancestors, threads_of, next_scene_plan, rules | chapter_so_far, story_so_far | thread |
+| `draft` | self (plan), children (beats full), cast_of_scene, scene links, full manuscript continuity | ancestors, scene lane owners and links up to two hops, beat links, threads_of, next_scene_plan, chapter links | applicable rules, groups_of | thread |
 | `dialogue` | self (plan), cast_of_scene **full incl. voice notes**, prose_window around cursor/selection (or prose_tail) | children, prev_scene_tail | rules | thread |
 | `check` (scene) | self prose (chunked, §9.4), cast_of_scene, linked, rules | ancestors, story_so_far | — | — |
 | `check` (chapter) | each scene in turn as above (map), then reduce | — | — | — |
 | `ask` (read-only) | user_message, retrieval results (§7.7) | section/overview digests | — | — |
+
+Scene chat and drafting use the current scene’s beats and their lanes, including links up to two steps from each lane owner. Chapter chat uses all lanes in that chapter. Neither adds a novel-wide cast list. A rule’s `fields.ruleScope` can be empty (linked only), `general` (all worlds), or the ID of a setting or group in this novel. A setting includes its nested locations. The context list explains matching rules. Explicit writer selections take precedence.
 
 `flesh`, `wantneed` and `voice_draft` also use `groups_of` at P1. `draft`, `dialogue` and `check` use it at P2. Chapter drafting inherits the per-scene draft recipe.
 
@@ -924,7 +926,8 @@ Priorities: P0 = always included (truncate only as last resort), P1 = high, P2 =
 ### 7.5 Budgeting
 
 - Token estimation: use the provider's tokenizer when cheaply available; otherwise `ceil(chars / 3.6)`.
-- Budget = `min(model_context_window * 0.6, settings.budget || 60_000)` tokens for context, leaving room for instructions and output. Output reserve: 4k tokens default; 8k for `draft`.
+- Gemini 4 Neon shares 1,048,576 tokens between input and output. Reefnote defaults to 900,000 estimated input tokens and caps the budget at 90% of the window, leaving at least 65,536 tokens for output. Other models use `min(model_context_window * 0.6, settings.budget || 60_000)`.
+- Active chat history uses complete messages within the available budget. If earlier messages are omitted, the chat shows a warning with the count alongside the response.
 - Assembly algorithm:
   1. Add all P0 items at their default form. If over budget, degrade P0 non-`self` items, then truncate `self` prose to the most relevant window.
   2. For P1…P3: add each item at default form; if it doesn't fit, try `digest`, then `ref`; if still no fit, skip.
@@ -933,7 +936,7 @@ Priorities: P0 = always included (truncate only as last resort), P1 = high, P2 =
 
 ### 7.6 Context manifest
 
-Store what was sent in `turns.context_manifest` (`[{card_id, form, tokens}]`). The UI shows it as the small "Context used: …" line under draft/dialogue responses, and it's invaluable for debugging.
+Each assistant reply has a collapsible **Context used** list loaded on demand by turn ID. New turns reference compressed, novel-local `context_sets` via `card_set` and `style_set`. Identical lists are shared. Card entries contain only the ID, form, estimated tokens and inclusion reason. History warnings stay on the turn. Existing inline arrays remain readable. Never save a new copy of the assembled prompt or inject past manifests into chat history.
 
 ### 7.7 Retrieval (Ask flow and mention candidates)
 
@@ -1153,13 +1156,15 @@ SQLite's default max string/BLOB is 1 GB (`SQLITE_MAX_LENGTH`), far above any no
 
 ### 9.5 Drafting long scenes
 
-- `draft` writes up to the output limit (e.g. ~3–6k words). If the scene plan or beats call for more, the server continues automatically in segments: segment N+1 receives the plan, beats, cast, and the last ~1,500 tokens of the text so far, plus "Continue from here. Beats already covered: … Remaining: …". The result is still one suggestion (an `update_card` append to prose) assembled from all segments, previewed as it streams.
+- Gemini 4 Neon uses medium thinking and a shared 65,536-token allowance for thinking and prose on each scene or beat request, including chapter runs. A provider length stop fails the incomplete scene and reports available token counts.
+
+- `draft` writes up to the output limit (e.g. ~3–6k words). If the scene plan or beats call for more, the server continues automatically in segments: segment N+1 receives the plan, beats, cast, and the entire text drafted so far, plus "Continue from here. Beats already covered: … Remaining: …". The result is still one suggestion (an `update_card` append to prose) assembled from all segments, previewed as it streams.
 - Beats provide the natural segmentation: when a scene has beats, draft beat by beat.
 
 ### 9.6 Long-context everywhere else
 
-- Context never includes full chapters; it includes the scoped scene and **digests** for everything else (§7.3–7.5).
-- `prev_scene_tail` keeps voice continuity across scene and chapter boundaries without loading full text.
+- Scene and chapter drafting include summaries of older chapters, the preceding chapter’s complete saved prose, and every earlier scene in the current chapter in reading order. Chapter drafting uses the fresh text of each completed scene exactly once. Missing or incomplete summaries fall back to scene summaries and notes. If required continuity cannot fit, drafting stops before sending the affected request.
+- Dialogue suggestions still use `prev_scene_tail` for the previous ending.
 - Digests keep "story so far" at ~150 tokens per scene: even 300 scenes ≈ 45k tokens; if that exceeds budget, use chapter digests instead (~150 tokens per chapter).
 
 ---
@@ -1312,7 +1317,7 @@ Beats resolve through their scene; chapters resolve without the scene layers. Wi
 - The style allocation defaults to 2,000 estimated tokens (Settings → Advanced, 100–20,000). If the stack is over it, sample passages are removed from the Book voice first. Required rules and notes are never silently truncated: if they don't fit the total context budget, the turn fails with an error.
 - **Chat context** lets the writer exclude individual layers for one send (`styleExclusions`). **Send card context** off disables style entirely.
 - The style applies to scene drafting, dialogue drafting, chapter drafting, and chat scoped to a chapter, scene, or beat. Brainstorming flows don't apply it.
-- Each turn stores the exact layers it received in `turns.style_context`, shown as **Style used for this response** even if the source cards change later.
+- Each turn references the exact layers it received through `turns.style_set` (legacy `turns.style_context`), shown as **Style used for this response** even if the source cards change later.
 
 ### 15.4 Style library
 
@@ -1365,7 +1370,7 @@ A subplot AI call includes only the target element's full prose. Other elements 
 
 - **Chats.** Each scope (section, card, or subplot) has at most one active chat (`chats_active` unique index). **+ New chat** archives the current one and starts fresh; it is refused while a turn is running. A scene or beat may post into its chapter's chat (`conversationScope`).
 - **Archive.** `/n/:novelId/archive` lists every chat in the novel, newest first, with a filter by card name and type, and opens a chat read-only. Deleting a card archives its chat and preserves the card's last name and type; renaming a card renames its active chat.
-- **Pins.** Any assistant response can be pinned (`pinned_messages`). The chat shows a **Pinned reference** selector so a pinned response stays visible above the thread while working elsewhere in the novel.
+- **Pins.** Any assistant response can be pinned (`pinned_messages`). Only the active chat’s pins appear in **Pinned**. The button is hidden when empty. Starting a new chat leaves pins with the archived chat, and resuming it restores them.
 - **Apply to scene…** opens a review of a response against a chosen scene's prose or plan: current text beside editable proposed text. **Accept replacement** replaces the field and keeps the previous version in History.
 - **Suggest cards** (`POST /novels/:id/suggestions/generate`) runs the structuring model over the whole active chat plus the novel's existing cards. It keeps the latest decisions, drops abandoned alternatives and invented facts, follows any extra instruction (for example "only characters"), proposes complete updated bodies for changed cards, and skips unchanged ones. Results are normal suggestions.
 
@@ -1382,3 +1387,11 @@ Content in all formats: the novel title, then chapters in position order, each w
 | Markdown (`md`) | `# Title`, `## Chapter`, scene prose, `* * *` breaks. Headings are escaped. |
 | EPUB (`epub`) | EPUB 3: title page, navigation table of contents, one XHTML file per chapter, a simple serif stylesheet. |
 | PDF (`pdf`) | Newsreader font. Title page; each chapter starts on a new page; running header (book title on even pages, chapter title on odd), none on title and chapter-opening pages; centred page numbers. Page sizes: 5 × 8 in, 5.25 × 8 in, 5.5 × 8.5 in (recommended), 6 × 9 in, A5. |
+
+## 19. Director’s Theatre
+
+Director’s Theatre is an optional conversation and reading view over the same novel as Studio. The assistant is called **Co-writer**. The author can start without a scene, interrupt continuous reading, experiment and review suggestions. The experience relies on creative choices, rehearsal and reversible decisions. The board, alert feed and quests in §14 remain parked.
+
+The [experience guide](docs/directors-theatre.md) describes the current baseline, nine workflows and intended behavior. The [requirements checklist](tasks/directors-theatre.md) defines acceptance criteria and delivery order. Open tasks describe future capabilities. Full-length scene and chapter writing in Theatre is the first milestone.
+
+The approval and versioning guarantees in §0 apply throughout. Delegating a task authorizes investigation and preparation within its scope. Only reviewed, confirmed changes may alter the established novel. Preserve Studio access and existing data as these capabilities are added.

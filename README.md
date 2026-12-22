@@ -8,6 +8,8 @@ The co-writer only **proposes** changes. Every suggestion is reviewed, and can b
 
 ## Features
 
+- **[Director’s Theatre](docs/directors-theatre.md)** lets you brainstorm with the Co-writer, interrupt a scene, audition short passages and review proposed changes. The [requirements checklist](tasks/directors-theatre.md) tracks upcoming capabilities.
+
 - **Story cards.** Premise, outline, characters, character arcs, world and rules, grand plot and subplots, and chapters, all cross-linked with aliases and "appears in" tracking.
 - **Character profiles.** [Characters and groups](docs/characters-and-groups.md) share live traits through membership. Edit Markdown sections, define where a character breaks from a group, and review AI ideas beside the field.
 - **Chapter, scene, and beat workspace.** Plan and Prose tabs per scene, reordering, scene splitting, a reader view, and full edit history with restore.
@@ -33,7 +35,7 @@ npm start
 
 Open http://127.0.0.1:4317, create a novel, and start writing. AI is optional. To enable the co-writer, open **Settings**, choose a provider, paste your API key, pick a writing model and a structuring model, then click **Test connection**.
 
-For development with hot reload:
+For development with hot reload, use the temporary in-memory workspace on port 4318. Work there is lost when the process exits.
 
 ```sh
 npm run dev
@@ -59,7 +61,7 @@ All settings are environment variables. None are required for local use.
 - `data/secret.key` is a randomly generated AES-256-GCM key (file mode `600`) that encrypts stored provider API keys. **Back it up alongside the database.** Encrypted credentials can't be recovered without it.
 - `data/style-library/` holds your edits to built-in style entries and any custom ones.
 
-The whole `data/` directory is gitignored. For a consistent backup, stop the app and copy `data/`.
+The whole `data/` directory is gitignored. See [automatic backups and recovery](docs/backups.md) for online snapshots, status and restore instructions.
 
 ## Remote access (optional)
 
@@ -94,7 +96,7 @@ npm test        # Vitest suite (AI providers are mocked; no API charges)
 npm run build   # production build
 ```
 
-Browser smoke tests live in `scripts/smoke-*.mjs`. They expect a **disposable** server (default `http://127.0.0.1:4318`), use Playwright with an installed Chrome, and create and delete their own fixture novels. Don't point them at your real library.
+Browser tests in `scripts/smoke-*.mjs` use the current Node build and Chrome. Each starts its own in-memory server on a temporary port. See [test isolation](docs/backups.md#isolated-test-environments).
 
 ### Project layout
 

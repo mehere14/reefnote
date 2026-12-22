@@ -1,3 +1,4 @@
+import {chapterColumns,syncColumns,chapterAt} from './chapters';
 import db from '../db';
 import {ulid} from 'ulid';
 import {z} from 'zod';
@@ -78,19 +79,21 @@ export function deleteLane(id:string){return db.transaction(()=>{
  * (1…N, or −N…−1) in one go, keeping equal slots equal.
  */
 function distinctSlots(novelId:string):number[]{
- return (db.prepare('SELECT DISTINCT p.slot FROM beat_placements p JOIN lanes l ON l.id=p.lane_id WHERE l.novel_id=? AND p.slot IS NOT NULL ORDER BY p.slot').all(novelId) as any[]).map(r=>r.slot);
+ return (db.prepare('SELECT DISTINCT p.slot FROM beat_placements p JOIN lanes l ON l.id=p.lane_id WHERE l.novel_id=? AND p.slot IS NOT NULL UNION SELECT m.slot FROM chapter_slots m JOIN cards c ON c.id=m.chapter_id WHERE c.novel_id=? ORDER BY 1').all(novelId,novelId) as any[]).map(r=>r.slot);
 }
 export function renumberSlots(novelId:string){
  const slots=distinctSlots(novelId),back=slots.filter(s=>s<0),present=slots.filter(s=>s>=0),map=new Map<number,number>();
  back.forEach((s,i)=>map.set(s,i-back.length));present.forEach((s,i)=>map.set(s,i+1));
  const update=db.prepare('UPDATE beat_placements SET slot=? WHERE beat_id=?');
  for(const row of db.prepare('SELECT p.beat_id,p.slot FROM beat_placements p JOIN lanes l ON l.id=p.lane_id WHERE l.novel_id=? AND p.slot IS NOT NULL').all(novelId) as any[])update.run(map.get(row.slot),row.beat_id);
+ for(const c of chapterColumns(novelId))if(map.has(c.slot))db.prepare('UPDATE chapter_slots SET slot=? WHERE chapter_id=?').run(map.get(c.slot),c.id);
  return map;
 }
-const slotInput=z.object({slot:z.number().nullable().optional(),between:z.tuple([z.number().nullable(),z.number().nullable()]).optional(),region:z.enum(['backstory','present']).default('present')});
+const slotInput=z.object({chapter_id:z.string().optional(),slot:z.number().nullable().optional(),between:z.tuple([z.number().nullable(),z.number().nullable()]).optional(),region:z.enum(['backstory','present']).default('present')});
 /** Resolve {slot} or {between:[left,right], region} into a concrete slot (null = tray). */
 export function resolveSlot(novelId:string,input:any):number|null{
  const d=slotInput.parse(input);
+ if(d.chapter_id&&chapterAt(novelId,d.slot??-1)?.id!==d.chapter_id)throw new CoreError(409,'The chapter order has changed');
  if(!d.between)return d.slot??null;
  let [a,b]=d.between;
  const mid=(lo:number,hi:number)=>(lo+hi)/2;
@@ -138,7 +141,7 @@ export function placeBeat(id:string,input:any){return db.transaction(()=>{
  const parent=card.parent_id?getCard(card.parent_id):null;
  if(parent?.type==='scene'&&slot!==null){
   const shared=sceneSlot(parent.id,beatId);
-  if(shared!==null&&shared!==slot){moveCard(beatId,{parentId:null});}
+  if((shared!==null&&shared!==slot)||(parent.parent_id&&chapterAt(lane.novel_id,slot)?.id!==parent.parent_id)){moveCard(beatId,{parentId:null});}
  }
  const timeLabel=d.time_label??before?.time_label??'';
  if(before&&before.lane_id===lane.id&&before.slot===slot&&before.time_label===timeLabel)return grid(lane.novel_id);
@@ -195,16 +198,22 @@ export function createBeat(novelId:string,input:any){return db.transaction(()=>{
 /** Move every placed beat of a scene to one column. Lanes are unchanged. */
 export function moveScene(sceneId:string,input:any){return db.transaction(()=>{
  const scene=getCard(sceneId);if(scene.type!=='scene')fail(400,'Only scenes can be moved on the grid');
- const slot=resolveSlot(scene.novel_id,input);if(slot===null)fail(400,'Choose a column');
+ const slot=resolveSlot(scene.novel_id,input);if(slot===null)throw new CoreError(400,'Choose a column');
  for(const row of db.prepare('SELECT b.id FROM cards b JOIN beat_placements p ON p.beat_id=b.id WHERE b.parent_id=? AND p.slot IS NOT NULL').all(sceneId) as any[]){
   snapshotCard(row.id,'Scene moved on lane grid');db.prepare('UPDATE beat_placements SET slot=? WHERE beat_id=?').run(slot,row.id);touchCard(row.id);
+ }
+ if(scene.parent_id&&slot<0)moveCard(sceneId,{parentId:null});
+ if(slot>=0){
+  syncColumns(scene.novel_id);
+  const destination=chapterAt(scene.novel_id,slot);
+  if(destination&&getCard(sceneId).parent_id!==destination.id)moveCard(sceneId,{parentId:destination.id});
  }
  return grid(scene.novel_id);
 })();}
 
 /**
  * Group beats into one scene. If the first beat is already in a scene, the others join that scene;
- * otherwise a new chapterless scene is created. All placed beats share the first placed beat's slot.
+ * otherwise a new scene is created in the target column. All placed beats share the first placed beat's slot.
  */
 export function groupScene(input:any){return db.transaction(()=>{
  const d=z.object({beat_ids:z.array(z.string()).min(1),title:z.string().optional()}).parse(input);
@@ -221,7 +230,8 @@ export function groupScene(input:any){return db.transaction(()=>{
   const p=placementOf(beat.id);
   if(p&&p.slot!==null&&target!==null&&p.slot!==target)db.prepare('UPDATE beat_placements SET slot=? WHERE beat_id=?').run(target,beat.id);
  }
- return {scene:getCard(scene.id),grid:grid(novelId)};
+ const result=grid(novelId);
+ return {scene:getCard(scene.id),grid:result};
 })();}
 
 /** Take one beat out of its scene. It keeps its lane and slot. Empty scenes are kept (they may hold prose). */
@@ -237,15 +247,20 @@ export function ungroupBeat(sceneId:string,input:any){return db.transaction(()=>
 const cardFields=(c:any)=>({id:c.id,type:c.type,subtype:c.subtype,title:c.title,body:c.body,parent_id:c.parent_id,rev:c.rev});
 export function grid(novelId:string){
  getNovel(novelId);
+ syncColumns(novelId);
  const lanes=(db.prepare('SELECT l.*,c.type card_type,c.subtype card_subtype,c.title card_title FROM lanes l JOIN cards c ON c.id=l.card_id WHERE l.novel_id=? ORDER BY l.position,l.id').all(novelId) as any[])
   .map(l=>({id:l.id,card_id:l.card_id,position:l.position,color:l.color,collapsed:!!l.collapsed,card:{id:l.card_id,type:l.card_type,subtype:l.card_subtype,title:l.card_title},subplot_id:l.card_type==='plot'?subplotOfCard(l.card_id):null}));
- const placements=db.prepare('SELECT p.* FROM beat_placements p JOIN lanes l ON l.id=p.lane_id WHERE l.novel_id=?').all(novelId) as any[];
+ const placements=db.prepare('SELECT p.* FROM beat_placements p JOIN lanes l ON l.id=p.lane_id JOIN cards b ON b.id=p.beat_id LEFT JOIN cards s ON s.id=b.parent_id WHERE l.novel_id=? ORDER BY s.position IS NULL,s.position,b.position,b.id').all(novelId) as any[];
  const placed=new Set(placements.map(p=>p.beat_id));
  const bridges=new Map((db.prepare('SELECT b.beat_id,b.turning_point_id FROM turning_point_beats b JOIN cards c ON c.id=b.beat_id WHERE c.novel_id=?').all(novelId) as any[]).map(r=>[r.beat_id,r.turning_point_id]));
  // Every beat and every event (timeline, history, backstory) is on the grid or in a tray, ready to place.
  const beats=(db.prepare("SELECT * FROM cards WHERE novel_id=? AND type IN ('beat','event') ORDER BY position,id").all(novelId) as any[])
   .map(c=>({...cardFields(c),placed:placed.has(c.id),turning_point_id:bridges.get(c.id)||null}));
- const chapters=(db.prepare("SELECT id,title,position FROM cards WHERE novel_id=? AND type='chapter' AND parent_id IS NULL ORDER BY position,id").all(novelId) as any[]).map((c,i)=>({...c,number:i+1}));
+ const beatIds=new Set(beats.filter(b=>b.type==='beat').map(b=>b.id));
+ const chapters=chapterColumns(novelId).map(c=>({...c,
+  beatCount:placements.filter(p=>p.slot===c.slot&&beatIds.has(p.beat_id)).length,
+  sceneCount:(db.prepare("SELECT count(*) n FROM cards WHERE parent_id=? AND type='scene'").get(c.id) as any).n
+ }));
  const chapterNumber=new Map(chapters.map(c=>[c.id,c.number]));
  const sceneIds=[...new Set(beats.map(b=>b.parent_id).filter(Boolean))];
  const scenes=sceneIds.map(id=>getCard(id)).filter(s=>s.type==='scene').map(s=>({id:s.id,title:s.title,parent_id:s.parent_id,position:s.position,rev:s.rev,chapter:s.parent_id?chapterNumber.get(s.parent_id)??null:null}));

@@ -53,6 +53,24 @@ export function getSection(body:string,key:string,occurrence=1){
  return findSection(body,key,occurrence)?.text??'';
 }
 export function appendText(before:string,text:string){return before&&text?before+'\n\n'+text:before+text;}
+/** Combine two card bodies. Unique lines stay under the heading they came from. */
+export function mergeBodies(target:string,source:string){
+ const unique=(text:string,existing:string)=>{
+  const known=new Set(existing.split(/\r?\n/).map(line=>line.trim()));
+  return text.split(/\r?\n/).filter(line=>!line.trim()||!known.has(line.trim())).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+ };
+ const sections=bodySections(source);
+ let loose=source;
+ for(const section of [...sections].reverse())loose=loose.slice(0,section.start)+loose.slice(section.end);
+ const first=bodySections(target)[0]?.start??target.length;
+ const lead=target.slice(0,first),extra=unique(loose,lead);
+ let result=extra?appendText(lead.trimEnd(),extra)+(first<target.length?'\n\n':'')+target.slice(first):target;
+ for(const section of sections){
+  const text=unique(section.text,getSection(result,section.key));
+  if(text)result=setSection(result,section.key,text,'append',1,section.heading);
+ }
+ return result;
+}
 export function setSection(body:string,key:string,text:string,mode:'replace'|'append'='replace',occurrence=1,heading?:string){
  const section=findSection(body,key,occurrence);
  const newline=body.includes('\r\n')?'\r\n':'\n';

@@ -1,13 +1,21 @@
+import {storage} from '../storage';
 import {migrateGroups} from './group-schema';
 import {migratePlots} from './plot-migration';
 import { migrateSubplots } from './subplot-schema';
 import { migrateLanes } from './lane-schema';
 import Database from 'better-sqlite3';
-import { mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
 import schemaSql from './schema.sql?raw';
 import { dirname, resolve } from 'node:path';
-const path = process.env.NOVEL_STUDIO_DB || resolve('data/novel.db');
+const {database:path,directory} = storage();
 if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+// Snapshot before opening the live database or executing any startup DDL.
+if (path !== ':memory:' && existsSync(path) && process.platform === 'darwin') {
+ if (resolve(path) !== resolve('data/novel.db') || directory !== resolve('data'))
+  throw Error('Backup configuration must match the database before migration.');
+ execFileSync('/usr/bin/python3', ['-I',resolve('scripts/backup.py'),'migration'], {timeout:180000});
+}
 const db = new Database(path);
 db.pragma('journal_mode = WAL'); db.pragma('foreign_keys = ON'); db.pragma('synchronous = NORMAL');
 const schema = schemaSql.replace(/CREATE TABLE /g, 'CREATE TABLE IF NOT EXISTS ').replace(/CREATE INDEX /g, 'CREATE INDEX IF NOT EXISTS ').replace(/CREATE VIRTUAL TABLE /g, 'CREATE VIRTUAL TABLE IF NOT EXISTS ');
@@ -64,6 +72,24 @@ export function migrateStyles(){db.transaction(()=>{
  for(const [name,definition] of [['style_context',"TEXT NOT NULL DEFAULT '[]'"],['style_exclusions',"TEXT NOT NULL DEFAULT '[]'"]])if(!(db.prepare('PRAGMA table_info(turns)').all() as Array<{name:string}>).some(x=>x.name===name))db.exec(`ALTER TABLE turns ADD COLUMN ${name} ${definition}`);
 })();}
 migrateStyles();
+db.transaction(()=>{
+ db.exec(`CREATE TABLE IF NOT EXISTS context_sets (
+  id INTEGER PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+  digest TEXT NOT NULL, data BLOB NOT NULL, UNIQUE(novel_id,digest)
+ )`);
+ const columns=db.prepare('PRAGMA table_info(turns)').all() as {name:string}[];
+ for(const column of ['card_set','style_set']){
+  if(!columns.some(c=>c.name===column))db.exec(`ALTER TABLE turns ADD COLUMN ${column} INTEGER REFERENCES context_sets(id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS turns_${column} ON turns(${column})`);
+ }
+ // A retry or a multi-scene draft can replace its references while writing.
+ for(const [name,action] of [['replace','UPDATE OF card_set,style_set'],['remove','DELETE']]){
+  db.exec(`CREATE TRIGGER IF NOT EXISTS context_sets_${name} AFTER ${action} ON turns BEGIN
+   DELETE FROM context_sets WHERE id IN (OLD.card_set,OLD.style_set)
+   AND NOT EXISTS(SELECT 1 FROM turns WHERE card_set=context_sets.id OR style_set=context_sets.id);
+  END`);
+ }
+})();
 migrateGroups(db);
 // Chats retain card metadata without a card foreign key, including after deletion.
 db.exec(`CREATE TABLE IF NOT EXISTS chats (
@@ -97,7 +123,12 @@ db.exec(`CREATE TABLE IF NOT EXISTS pinned_messages (
 migrateSubplots(db);
 migratePlots(db);
 migrateLanes(db);
-export const dataDirectory = path === ':memory:' ? resolve(process.env.DATA_DIR || 'data') : dirname(resolve(path));
+export const dataDirectory = path === ':memory:' ? directory : dirname(resolve(path));
 if(!(db.prepare('PRAGMA table_info(messages)').all() as Array<{name:string}>).some(x=>x.name==='attachments'))db.exec("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'");
 export default db;
 export { db };
+db.exec(`CREATE TABLE IF NOT EXISTS theatre_decisions (
+ novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+ turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+ decision TEXT NOT NULL,scope TEXT NOT NULL,proposals TEXT NOT NULL,created_at INTEGER NOT NULL,
+ PRIMARY KEY(novel_id,turn_id,decision))`);

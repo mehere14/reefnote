@@ -1,6 +1,10 @@
 import {describe, it, expect, vi} from 'vitest';
+vi.mock('$lib/server/ai/theatre-objectives', () => ({recoverInvestigations:vi.fn()}));
+vi.mock('$lib/server/ai/theatre-outline', () => ({recoverOutlines:vi.fn()}));
+vi.mock('$lib/server/ai/theatre-trace', () => ({recoverTraces:vi.fn()}));
 vi.mock('$app/environment', () => ({building:false}));
 vi.mock('$env/dynamic/private', () => ({env:{NOVEL_STUDIO_PASSWORD:'test-password',HOST:'127.0.0.1'}}));
+vi.mock('$lib/server/lanes/chapters', () => ({migrateColumns:()=>{}}));
 vi.mock('$lib/server/db', () => ({default:{}}));
 vi.mock('$lib/server/crypto', () => ({secretKey:() => new Uint8Array(32)}));
 vi.mock('$lib/server/queue', () => ({startQueue:() => {}}));

@@ -110,10 +110,99 @@ describe('placement',()=>{
 });
 
 describe('scenes',()=>{
+ it('drafts from the scene’s lane owners and two levels of links before general chapter context',async()=>{
+  const {assemble}=await import('../src/lib/server/ai/context');
+  const {applyPlan}=await import('../src/lib/server/lanes/chapters');
+  const {kira,kiraLane,question,questionLane}=setup();
+  const chapter=core.createCard('n',{type:'chapter',title:'First'});
+  const {slot}=lanes.grid('n').chapters[0];
+  const a=beat('A',kiraLane.id,slot),b=beat('B',questionLane.id,slot);
+  const [scene]=applyPlan(chapter.id,{scenes:[{title:'Together',beats:[a,b]}]}).scenes;
+  const mars=core.createCard('n',{type:'group',title:'Mars',body:'Martian history'});
+  const earth=core.createCard('n',{type:'group',title:'Earth',body:'Earth history'});
+  const distant=core.createCard('n',{type:'object',title:'Relic'});
+  core.createLink({fromId:kira.id,toId:mars.id,label:'belong to'});
+  core.createLink({fromId:mars.id,toId:earth.id,label:'because of'});
+  core.createLink({fromId:distant.id,toId:earth.id,label:'features'});
+  const config={provider:'ollama',modelWrite:'test',modelStruct:'test'} as const;
+  const context=assemble('n',scene.id,'draft','',config);
+  for(const card of [kira,question,mars,earth]){
+   expect(context.manifest.filter(m=>m.card_id===card.id)).toMatchObject([{form:'full'}]);
+  }
+  const reason=(id:string)=>context.manifest.find(m=>m.card_id===id)?.reason;
+  expect(reason(kira.id)).toBe('Lane for “A”');
+  expect(reason(mars.id)).toBe('Lane link · Kira → Mars');
+  expect(reason(earth.id)).toBe('Lane link · Kira → Mars → Earth');
+  expect(context.manifest.every(m=>m.reason)).toBe(true);
+  expect(context.text).not.toContain('Lane link ·');
+  expect(context.text).toContain('Martian history');
+  expect(context.text).toContain('Earth history');
+  expect(context.manifest.some(m=>m.card_id===distant.id)).toBe(false);
+  expect(assemble('n',scene.id,'draft','',config,1,true,true).text).not.toContain('Martian history');
+ });
+ it('uses local lanes, general rules and matching worlds in chat and drafting',async()=>{
+  const {assemble}=await import('../src/lib/server/ai/context');
+  const {applyPlan}=await import('../src/lib/server/lanes/chapters');
+  const {kira,kiraLane,questionLane}=setup();
+  const chapter=core.createCard('n',{type:'chapter',title:'First'});
+  const {slot}=lanes.grid('n').chapters[0];
+  const a=beat('Morning',kiraLane.id,slot),b=beat('Evening',questionLane.id,slot);
+  const [scene,other]=applyPlan(chapter.id,{scenes:[{title:'Morning',beats:[a]},{title:'Evening',beats:[b]}]}).scenes;
+  const mars=core.createCard('n',{type:'group',title:'Mars'});
+  const earth=core.createCard('n',{type:'group',title:'Earth'});
+  const ocean=core.createCard('n',{type:'setting',title:'Ocean'});
+  const bay=core.createCard('n',{type:'setting',title:'Bay',parentId:ocean.id});
+  const extra=core.createCard('n',{type:'character',title:'Other cast'});
+  core.createLink({fromId:kira.id,toId:mars.id,label:'belong to'});
+  core.createLink({fromId:mars.id,toId:earth.id,label:'because of'});
+  core.createLink({fromId:other.id,toId:bay.id,label:'set in'});
+  core.createLink({fromId:other.id,toId:extra.id,label:'present'});
+  const rule=(title:string,ruleScope='')=>core.createCard('n',{type:'rule',title,fields:{ruleScope}});
+  const local=rule('Earth law',earth.id),general=rule('Everywhere','general'),sea=rule('Tides',ocean.id),unused=rule('Unassigned');
+  expect(()=>core.updateCard(local.id,{fields:{ruleScope:kira.id}})).toThrow('setting or group');
+  const config={provider:'ollama',modelWrite:'test',modelStruct:'test'} as const;
+  for(const flow of ['card_chat','draft','dialogue','brainstorm']){
+   const result=assemble('n',scene.id,flow,'Continue',config,1,true,false,[],undefined,chapter.id);
+   const ids=result.manifest.map(m=>m.card_id);
+   for(const card of [kira,mars,earth,local,general,a])expect(ids).toContain(card.id);
+   for(const card of [extra,sea,unused,b])expect(ids).not.toContain(card.id);
+   expect(result.manifest.find(m=>m.card_id===earth.id)?.reason).toContain('Kira → Mars → Earth');
+   expect(result.manifest.find(m=>m.card_id===local.id)?.reason).toContain('Earth → Earth law');
+  }
+  for(const scope of [chapter.id,other.id])expect(assemble('n',scope,'card_chat','',config).manifest.map(m=>m.card_id)).toContain(sea.id);
+  expect(new Set(assemble('n',scene.id,'card_chat','',config,1,true,true).manifest.map(m=>m.card_id))).toEqual(new Set([scene.id]));
+  core.updateCard(local.id,{fields:{ruleScope:ocean.id}});
+  expect(assemble('n',scene.id,'card_chat','',config).manifest.map(m=>m.card_id)).not.toContain(local.id);
+ });
+ it('limits draft characters and rules to relevant links and explicit selections',async()=>{
+  const {assemble}=await import('../src/lib/server/ai/context');
+  const {applyPlan}=await import('../src/lib/server/lanes/chapters');
+  const {kira,kiraLane,questionLane}=setup();
+  const chapter=core.createCard('n',{type:'chapter',title:'First'});
+  const {slot}=lanes.grid('n').chapters[0];
+  const a=beat('Alarm',questionLane.id,slot),b=beat('Escape',kiraLane.id,slot);
+  const [scene,other]=applyPlan(chapter.id,{scenes:[{title:'Alarm',beats:[a]},{title:'Escape',beats:[b]}]}).scenes;
+  const guard=core.createCard('n',{type:'character',title:'Guard'});
+  const stranger=core.createCard('n',{type:'character',title:'Stranger'});
+  const alarm=core.createCard('n',{type:'rule',title:'Alarm timing'});
+  const getaway=core.createCard('n',{type:'rule',title:'Getaway',body:'Unrelated getaway details'});
+  const unused=core.createCard('n',{type:'rule',title:'Weather'});
+  core.createLink({fromId:scene.id,toId:guard.id,label:'present'});
+  core.createLink({fromId:a.id,toId:alarm.id,label:'features'});
+  core.createLink({fromId:other.id,toId:getaway.id,label:'features'});
+  const config={provider:'ollama',modelWrite:'test',modelStruct:'test'} as const;
+  const context=assemble('n',scene.id,'draft','',config);
+  const included=context.manifest.map(m=>m.card_id);
+  for(const card of [guard,alarm])expect(included).toContain(card.id);
+  for(const card of [kira,stranger,getaway,unused])expect(included).not.toContain(card.id);
+  expect(context.text).not.toContain('Unrelated getaway details');
+  const selected=assemble('n',scene.id,'draft','',config,1,true,false,[],undefined,scene.id,[unused.id]);
+  expect(selected.manifest).toContainEqual(expect.objectContaining({card_id:unused.id,form:'selected card',reason:'Selected by you'}));
+ });
  it('groups two beats on different lanes into one collision scene at the target column',()=>{
   const {plotLane,kiraLane}=setup();const a=beat('Vault alarm',plotLane.id,2),b=beat('Kira freezes',kiraLane.id,5);
   const {scene}=lanes.groupScene({beat_ids:[a.id,b.id]});
-  expect(scene).toMatchObject({type:'scene',parent_id:null});
+  expect(scene).toMatchObject({type:'scene',parent_id:lanes.grid('n').chapters[0].id});
   expect(core.getCard(a.id).parent_id).toBe(scene.id);expect(core.getCard(b.id).parent_id).toBe(scene.id);
   expect(placement(b.id)).toMatchObject({lane_id:kiraLane.id,slot:2});
   expect(lanes.grid('n').scenes.map((s:any)=>s.id)).toEqual([scene.id]);
@@ -226,5 +315,69 @@ describe('grid read model and API',()=>{
   expect((await call(`beats/${now.id}/placement`,'DELETE')).status).toBe(200);
   await expect(call('scenes/group','POST',{beat_ids:[]})).rejects.toThrow();
   expect(await handleLanes({params:{path:'novels/n/subplots'},request:new Request('http://localhost/api/x'),url:new URL('http://localhost/api/x')})).toBeNull();
+ });
+});
+
+describe('chapter columns and scene planning',()=>{
+ it('adopts sparse legacy columns without copying the prologue, scenes or backstory',async()=>{
+  const {migrateColumns,chapterPlan}=await import('../src/lib/server/lanes/chapters');
+  const {kiraLane}=setup();
+  const prologue=core.createCard('n',{type:'chapter',title:'Prologue'});
+  const scene=core.createCard('n',{type:'scene',title:'Existing scene'});
+  const add=db.prepare('INSERT INTO beat_placements(beat_id,lane_id,slot) VALUES(?,?,?)');
+  const before=beat('Memory'),a=beat('A'),b=beat('B');
+  core.moveCard(a.id,{parentId:scene.id});
+  add.run(before.id,kiraLane.id,-0.25);add.run(a.id,kiraLane.id,3);add.run(b.id,kiraLane.id,4);
+  migrateColumns();migrateColumns();
+  const cols=lanes.grid('n').chapters;
+  expect(cols.map(c=>[c.number,c.slot])).toEqual([[1,3],[2,4]]);
+  expect(core.getCard(scene.id).parent_id).toBe(cols[0].id);
+  expect(chapterPlan(cols[1].id).beats.map(b=>b.id)).toEqual([b.id]);
+  expect(chapterPlan(prologue.id).beats).toEqual([]);
+  expect(placement(before.id).slot).toBe(-0.25);
+ });
+ it('keeps empty chapters, moves scenes with columns, and releases beats when deleting a chapter',async()=>{
+  const {reorderChapter,chapterPlan,applyPlan}=await import('../src/lib/server/lanes/chapters');
+  const {plotLane,kiraLane}=setup();
+  const one=core.createCard('n',{type:'chapter',title:'First'});
+  const two=core.createCard('n',{type:'chapter',title:'Second'});
+  const [left,right]=lanes.grid('n').chapters;
+  const a=beat('A',plotLane.id,left.slot),b=beat('B',kiraLane.id,left.slot),c=beat('C',kiraLane.id,left.slot);
+  const [scene]=applyPlan(one.id,{scenes:[{title:'Together',beats:[a,b]}]}).scenes;
+  reorderChapter(one.id,two.id);
+  expect(lanes.grid('n').chapters.map(c=>c.title)).toEqual(['Second','First']);
+  expect([a,b,c].map(x=>placement(x.id).slot)).toEqual([right.slot,right.slot,right.slot]);
+  expect(chapterPlan(two.id).beats).toEqual([]);
+  expect(core.getCard(scene.id).parent_id).toBe(one.id);
+  lanes.moveScene(scene.id,{slot:left.slot});
+  expect(core.getCard(scene.id).parent_id).toBe(two.id);
+  expect(chapterPlan(one.id).beats.map(x=>x.id)).toEqual([c.id]);
+  core.deleteCard(one.id);
+  expect(placement(c.id).slot).toBeNull();
+  expect(lanes.grid('n').chapters).toHaveLength(1);
+ });
+ it('reviews a co-writer plan before atomically grouping beats, rejecting stale plans',async()=>{
+  const {suggestBreakdown}=await import('../src/lib/server/ai/scene-breakdown');
+  const {applyPlan}=await import('../src/lib/server/lanes/chapters');
+  const {kiraLane}=setup();
+  const a=beat('Arrive',kiraLane.id,1),b=beat('Leave',kiraLane.id,1);
+  const chapter=lanes.grid('n').chapters[0];
+  let attempts=0;
+  const proposal=await suggestBreakdown(chapter.id,{provider:'test',modelWrite:'mock',modelStruct:'mock'},{
+   structured:async({prompt}:any)=>{
+    expect(prompt).toContain('Beat · Kira');expect(prompt).toContain('Leave');
+    return {scenes:[{title:'Entrance',plan:'Arrival',beats:[1]},{title:'Exit',plan:'Departure',beats:[++attempts===1?1:2]}]};
+   }
+  } as any);
+  expect(attempts).toBe(2);
+  expect(core.cardDetail(chapter.id).children).toHaveLength(0);
+  const bad=structuredClone(proposal);bad.scenes[1].beats[0].rev++;
+  expect(()=>applyPlan(chapter.id,bad)).toThrow('changed');
+  expect(core.getCard(a.id).parent_id).toBeNull();
+  expect(core.cardDetail(chapter.id).children).toHaveLength(0);
+  const result=applyPlan(chapter.id,proposal);
+  expect(result.scenes.map(s=>s.body)).toEqual(['Arrival','Departure']);
+  expect(core.getCard(b.id).parent_id).toBe(result.scenes[1].id);
+  expect(()=>applyPlan(chapter.id,proposal)).toThrow('changed');
  });
 });

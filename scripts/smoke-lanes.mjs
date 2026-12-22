@@ -1,9 +1,8 @@
+import {base} from './test-server.mjs';
 // Lane grid browser smoke. Runs against an isolated test server (never the live writing database):
-//   REEFNOTE_TEST_URL=http://127.0.0.1:4318 node scripts/smoke-lanes.mjs
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
-const base=process.env.REEFNOTE_TEST_URL||'http://127.0.0.1:4318';
 async function api(path,method='GET',body){const response=await fetch(base+'/api/'+path,{method,...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})});const data=await response.json();assert(response.ok,JSON.stringify(data));return data;}
 const {novel}=await api('novels','POST',{title:'Lane grid verification'});
 const {card:joss}=await api(`novels/${novel.id}/cards`,'POST',{type:'character',title:'Joss',body:'Friendly, talkative.'});
@@ -14,7 +13,7 @@ const browser=await chromium.launch({headless:true,channel:'chrome'});const page
 page.on('pageerror',err=>errors.push(err.stack));page.setDefaultTimeout(15000);mkdirSync('/tmp/reefnote-lanes-browser',{recursive:true});
 try{
  // Reached from Contents.
- await page.goto(`${base}/n/${novel.id}/chapters`);await page.locator('.app.workspace').waitFor();await page.waitForFunction(()=>!document.querySelector('.app')?.textContent?.includes('Loading your story'));await page.getByRole('textbox',{name:'Message to co-writer'}).waitFor();await page.getByRole('button',{name:'Lane grid'}).first().click();await page.waitForURL('**/lanes');await page.getByRole('heading',{name:'No lanes yet'}).waitFor();
+ await page.goto(`${base}/n/${novel.id}/chapters`);await page.locator('.app.workspace').waitFor();await page.waitForFunction(()=>!document.querySelector('.app')?.textContent?.includes('Loading your story'));await page.getByRole('textbox',{name:'Message to co-writer'}).waitFor();await page.getByRole('button',{name:'Lane grid',exact:true}).first().click();await page.waitForURL('**/lanes');await page.getByRole('heading',{name:'No lanes yet'}).waitFor();
  // Add the plot lane through the dialog; its turning point appears in the plot's tray.
  const plotCard=(await api(`novels/${novel.id}/cards?section=plots`)).find(c=>c.type==='plot');
  await page.getByRole('button',{name:'+ Add your first lane'}).click();await page.getByRole('combobox',{name:'Follow this card'}).selectOption(plotCard.id);await page.getByRole('button',{name:'Add lane',exact:true}).click();
@@ -28,7 +27,7 @@ try{
  await api('scenes/group','POST',{beat_ids:[bridge.id,hides.id],title:'Caught in the bay'});
  const {card:old}=await api(`novels/${novel.id}/beats`,'POST',{type:'event',subtype:'backstory',title:'Mira’s daughter is left behind',lane_id:plotLane.id,slot:-1});
  await api('links','POST',{fromId:hides.id,toId:old.id,label:'because of'});
- await page.reload();await page.locator('.bracket.collision').filter({hasText:'Caught in the bay'}).waitFor();
+ await page.reload();await page.locator('.scene-label').filter({hasText:'Caught in the bay'}).first().waitFor();await page.getByText('2 beats · 1 scene',{exact:true}).first().waitFor();
  await page.getByRole('button',{name:'Expand backstory'}).click();await page.locator('.grid .beat.event').filter({hasText:'left behind'}).waitFor();
  await page.screenshot({path:'/tmp/reefnote-lanes-browser/lanes.png'});
  // Phone: one lane at a time.
@@ -36,4 +35,4 @@ try{
  // Subplot mode still opens for the same plot.
  await page.setViewportSize({width:1440,height:1000});await page.goto(`${base}/n/${novel.id}/plots?subplot=${subplot.id}`);await page.getByRole('combobox',{name:'Switch plot'}).waitFor();
  assert.deepEqual(errors,[]);console.log('Lane grid: navigation, add lane, turning point tray and bridge, collision, backstory, phone view, and subplot mode passed.');
-}catch(error){console.log('URL',page.url());console.log('Page errors',errors);console.log((await page.locator('body').innerText()).slice(0,1500));await page.screenshot({path:'/tmp/reefnote-lanes-browser/failure.png'});throw error;}finally{await browser.close();await api(`novels/${novel.id}`,'DELETE');}
+}catch(error){console.log('URL',page.url());console.log('Page errors',errors);console.log((await page.locator('body').innerText()).slice(0,1500));await page.screenshot({path:'/tmp/reefnote-lanes-browser/failure.png'});throw error;}finally{await browser.close();}

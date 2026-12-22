@@ -4,7 +4,7 @@ import db from '../db';
  * mirroring how db/plot-migration.ts keeps syncPlotCard free of core imports.
  */
 
-export type Placement={lane_id:string;slot:number|null;time_label:string};
+export type Placement={chapter_id?:string;lane_id:string;slot:number|null;time_label:string};
 
 export function placementOf(beatId:string):Placement|null{
  return (db.prepare('SELECT lane_id,slot,time_label FROM beat_placements WHERE beat_id=?').get(beatId) as Placement|undefined)||null;
@@ -14,17 +14,25 @@ export function placementOf(beatId:string):Placement|null{
 export function placementSnapshot(cardId:string){
  const card=db.prepare('SELECT type FROM cards WHERE id=?').get(cardId) as any;
  if(!card||!['beat','event'].includes(card.type))return undefined;
- return placementOf(cardId);
+ const placement=placementOf(cardId);
+ if(placement&&placement.slot!==null&&placement.slot>=0){
+  const column=db.prepare('SELECT chapter_id FROM chapter_slots m JOIN cards c ON c.id=m.chapter_id JOIN lanes l ON l.novel_id=c.novel_id WHERE l.id=? AND m.slot=?').get(placement.lane_id,placement.slot) as any;
+  if(column)placement.chapter_id=column.chapter_id;
+ }
+ return placement;
 }
 
 export function restorePlacement(cardId:string,saved:Placement|null|undefined){
  if(saved===undefined)return;
  if(!saved||!db.prepare('SELECT id FROM lanes WHERE id=?').get(saved.lane_id)){db.prepare('DELETE FROM beat_placements WHERE beat_id=?').run(cardId);return;}
+ if(saved.chapter_id)saved.slot=(db.prepare('SELECT slot FROM chapter_slots WHERE chapter_id=?').get(saved.chapter_id) as any)?.slot??null;
  db.prepare('INSERT INTO beat_placements(beat_id,lane_id,slot,time_label) VALUES(?,?,?,?) ON CONFLICT(beat_id) DO UPDATE SET lane_id=excluded.lane_id,slot=excluded.slot,time_label=excluded.time_label').run(cardId,saved.lane_id,saved.slot,saved.time_label||'');
 }
 
 /** The scene's column: the shared slot of its placed beats (derived, never stored). */
 export function sceneSlot(sceneId:string,exceptBeat=''):number|null{
+ const chapter=db.prepare('SELECT slot FROM chapter_slots m JOIN cards s ON s.parent_id=m.chapter_id WHERE s.id=?').get(sceneId) as {slot:number}|undefined;
+ if(chapter)return chapter.slot;
  const row=db.prepare('SELECT min(p.slot) slot FROM cards b JOIN beat_placements p ON p.beat_id=b.id WHERE b.parent_id=? AND b.id!=? AND p.slot IS NOT NULL').get(sceneId,exceptBeat) as any;
  return row?.slot??null;
 }

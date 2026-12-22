@@ -32,7 +32,7 @@ test('turns validate and persist selected card IDs and send their contents to th
  const {turnId}=await(await request(`novels/${n}/turns`,'POST',{scope:target.id,flow:'card_chat',text:'Discuss this',includeCardContext:false,contextCardIds:[reference.id,reference.id]})).json();
  assert.deepEqual(JSON.parse(db.prepare('SELECT context_card_ids FROM turns WHERE id=?').get(turnId).context_card_ids),[reference.id]);
  await(await request(`turns/${turnId}/stream`)).text();assert(prompt.includes('Mirrors cannot lie.'));assert(!prompt.includes('Private foreign rule.'));
- assert(JSON.parse(db.prepare('SELECT context_manifest FROM turns WHERE id=?').get(turnId).context_manifest).some((entry:any)=>entry.card_id===reference.id&&entry.form==='selected card'));
+ assert((await(await request(`turns/${turnId}`)).json()).context_manifest.some((entry:any)=>entry.card_id===reference.id&&entry.form==='selected card'));
 });
 test('sections and subanchors preserve exact pass-one text',()=>{const text='Intro\n## Escape\nType: trap-and-escape\n**The corner.** No doors.\n\n**Exits that fail.** Locked.\n';const parts=structure.sections(text);assert.equal(parts.S1.subtype,'trap-and-escape');assert.equal(parts.S1.text,'**The corner.** No doors.\n\n**Exits that fail.** Locked.\n');assert.equal(structure.resolveText('S1#corner',parts),'No doors.\n\n');});
 test('verbatim proposal acceptance and rejection memory',()=>{const n=novel(),text='## Oduya\nAn exact smuggler biography.\n\n';const out={suggestions:[{action:'create_card',type:'character',title:'Oduya',text_ref:'S1',what:'Add Oduya',why:'Writer asked'}]};db.prepare('INSERT INTO turns(id,novel_id,scope,flow,status,created_at) VALUES(?,?,?,?,?,?)').run('T1',n,'characters','capture','done',Date.now());const [s]=structure.materialize(n,'characters','capture',text,out,'T1');assert.equal(s.payload.body,'An exact smuggler biography.\n\n');const accepted=api.acceptSuggestion(s.id);assert.equal(accepted.card.body,s.payload.body);const linkTarget=core.createCard(n,{type:'character',title:'Other'});const link=structure.storeSuggestion(n,'characters','add_link',{from_id:accepted.card.id,to_id:linkTarget.id,label:'knows'},'Connect');api.rejectSuggestion(link.id);assert.equal(structure.storeSuggestion(n,'characters','add_link',link.payload,'Connect'),null);});
@@ -45,7 +45,7 @@ test('long prose chunking bounded and overlapping',async()=>{const {chunkProse}=
 test('switching providers clears saved credentials',async()=>{const settings=await import('../src/lib/server/ai/settings');settings.saveConfig({provider:'openai',apiKey:'openai-only',modelWrite:'mock',modelStruct:'mock'});settings.saveConfig({provider:'google',modelWrite:'gemini',modelStruct:'gemini'});assert.equal(settings.getConfig()?.apiKey,undefined);assert.equal(settings.publicConfig().hasKey,false);});
 
 test('Ask retrieves a centered passage before unrelated context',async()=>{const n=novel(),chapter=core.createCard(n,{type:'chapter',title:'Chapter'}),scene=core.createCard(n,{type:'scene',title:'Far passage',parentId:chapter.id});const text='Opening sentence. '.repeat(300)+'zirconium revelation happens here.'+' Tail.'.repeat(300);core.saveProse(scene.id,{text,baseRev:1});const {assemble}=await import('../src/lib/server/ai/context');const context=assemble(n,'flags','ask','Where is zirconium?',{provider:'openai',modelWrite:'mock',modelStruct:'mock',budget:3000});assert(context.text.includes('zirconium revelation happens here.'));assert(context.text.indexOf('Retrieved passage')<context.text.indexOf('=== CHAPTER:'));assert(context.manifest.some(x=>x.form==='retrieval'));});
-test('draft includes earlier same-chapter digests and prior chapter fallback',async()=>{const n=novel(),first=core.createCard(n,{type:'chapter',title:'Earlier chapter'}),past=core.createCard(n,{type:'scene',title:'Past',body:'An earlier secret is exposed.',parentId:first.id}),chapter=core.createCard(n,{type:'chapter',title:'Current chapter'}),earlier=core.createCard(n,{type:'scene',title:'Earlier scene',body:'The relic has broken.',parentId:chapter.id}),current=core.createCard(n,{type:'scene',title:'Current scene',parentId:chapter.id});core.saveProse(earlier.id,{text:'The prior ending.',baseRev:1});const {assemble}=await import('../src/lib/server/ai/context');const context=assemble(n,current.id,'draft','',{provider:'openai',modelWrite:'mock',modelStruct:'mock'});assert(context.text.includes('The relic has broken.'));assert(context.text.includes('An earlier secret is exposed.'));assert(context.text.includes('The prior ending.'));assert(context.manifest.some(x=>x.card_id===past.id)===false);});
+test('draft includes earlier scene prose and plans for an unwritten preceding chapter',async()=>{const n=novel(),first=core.createCard(n,{type:'chapter',title:'Earlier chapter'}),past=core.createCard(n,{type:'scene',title:'Past',body:'An earlier secret is exposed.',parentId:first.id}),chapter=core.createCard(n,{type:'chapter',title:'Current chapter'}),earlier=core.createCard(n,{type:'scene',title:'Earlier scene',body:'The relic has broken.',parentId:chapter.id}),current=core.createCard(n,{type:'scene',title:'Current scene',parentId:chapter.id});core.saveProse(earlier.id,{text:'The prior ending.',baseRev:1});const {assemble}=await import('../src/lib/server/ai/context');const context=assemble(n,current.id,'draft','',{provider:'openai',modelWrite:'mock',modelStruct:'mock'});assert(context.text.includes('The relic has broken.'));assert(context.text.includes('An earlier secret is exposed.'));assert(context.text.includes('The prior ending.'));assert(context.manifest.some(x=>x.card_id===past.id)===false);});
 test('who candidates find aliases in prose and omit rejected pair',async()=>{const n=novel(),chapter=core.createCard(n,{type:'chapter',title:'Chapter'}),scene=core.createCard(n,{type:'scene',title:'Scene',parentId:chapter.id}),character=core.createCard(n,{type:'character',title:'Admiral Haas',aliases:['the Admiral']});core.saveProse(scene.id,{text:'Opening. '.repeat(1200)+'The Admiral entered quietly.',baseRev:1});const {assemble}=await import('../src/lib/server/ai/context');const config={provider:'openai',modelWrite:'mock',modelStruct:'mock'};let context=assemble(n,scene.id,'who','',config);assert(context.text.includes('mention: The Admiral entered quietly.'));const suggestion=structure.storeSuggestion(n,scene.id,'add_link',{from_id:scene.id,to_id:character.id,label:'present'},'Admiral present','',scene.id);api.rejectSuggestion(suggestion.id);context=assemble(n,scene.id,'who','',config);assert(!context.text.includes(`Candidate ${character.id}`));});
 
 test('chapter checks map scene-specific cast and preserve separate issue headings',async()=>{const n=novel(),chapter=core.createCard(n,{type:'chapter',title:'Chapter'}),first=core.createCard(n,{type:'scene',title:'First',parentId:chapter.id}),second=core.createCard(n,{type:'scene',title:'Second',parentId:chapter.id}),alice=core.createCard(n,{type:'character',title:'Alice',body:'Alice fact.'}),bob=core.createCard(n,{type:'character',title:'Bob',body:'Bob fact.'});core.createLink({fromId:first.id,toId:alice.id,label:'POV'});core.createLink({fromId:second.id,toId:bob.id,label:'POV'});core.saveProse(first.id,{text:'First passage.',baseRev:1});core.saveProse(second.id,{text:'Second passage.',baseRev:1});const settings=await import('../src/lib/server/ai/settings');settings.saveConfig({provider:'openai',apiKey:'mock',modelWrite:'mock',modelStruct:'mock'});const prompts:string[]=[];let structuredPrompt='';api.setProviderFactory(()=>({async *stream(o:any){prompts.push(o.messages[0].content);yield `## Issue ${prompts.length}\nWhere: detail\nConflicts with: fact\nFix option: fix`;},async structured(o:any){structuredPrompt=o.prompt;return {suggestions:[]};},async test(){return {ok:true,msg:'Connected'};},async listModels(){return [];}}));const request=(path:string,method='GET',body?:any)=>api.handleAI({url:new URL('http://localhost/api/'+path),request:new Request('http://localhost/api/'+path,{method,...(body?{body:JSON.stringify(body)}:{})})});const turn=await(await request(`novels/${n}/turns`,'POST',{scope:chapter.id,flow:'check'})).json();await(await request(`turns/${turn.turnId}/stream`)).text();assert.equal(prompts.length,2);assert(prompts[0].includes('Alice fact.'));assert(!prompts[0].includes('Bob fact.'));assert(prompts[1].includes('Bob fact.'));assert(!prompts[1].includes('Alice fact.'));const structured=JSON.parse(structuredPrompt);assert.equal(Object.keys(structured.sections).length,3);assert.equal(structured.sections.S2.title,'Issue 2');});
@@ -197,7 +197,7 @@ test('current-card-only turn excludes other cards from writing and structuring',
  await(await request(`turns/${turnId}/stream`)).text();
  assert(prompt.includes('CURRENT NOTES'));assert(prompt.includes('CURRENT PROSE'));assert(prompt.includes('Refine this scene'));
  assert(!prompt.includes('Hidden parent'));assert(!prompt.includes('Hidden character'));assert(!prompt.includes('PRIVATE'));
- const turn=db.prepare('SELECT * FROM turns WHERE id=?').get(turnId);assert.equal(turn.only_current_card,1);assert(JSON.parse(turn.context_manifest).every((x:any)=>x.card_id===scene.id));
+ const turn=db.prepare('SELECT * FROM turns WHERE id=?').get(turnId);assert.equal(turn.only_current_card,1);assert.deepEqual(new Set((await(await request(`turns/${turnId}`)).json()).context_manifest.map((x:any)=>x.card_id)),new Set([scene.id]));
  assert.equal(turn.error,null);assert.deepEqual(index.map(x=>x.id),[scene.id]);
 });
 
@@ -224,7 +224,7 @@ test('structuring retries card suggestions that omit a reason',async()=>{
  assert.equal(calls,2);assert.equal(out.suggestions[0].why,'The writer introduced a distinct entity.');
 });
 
-test('chapter chat refreshes later characters, scene links, and reserves earlier writer decisions',async()=>{
+test('chapter chat refreshes scene links and keeps writer decisions without adding unrelated cards',async()=>{
  const n=novel(),chapter=core.createCard(n,{type:'chapter',title:'Prologue'}),scene=core.createCard(n,{type:'scene',title:'Council',body:'COUNCIL PLAN',parentId:chapter.id});
  const {assemble}=await import('../src/lib/server/ai/context');const config={provider:'openai',modelWrite:'mock',modelStruct:'mock',budget:12000};
  const before=assemble(n,chapter.id,'card_chat','Rewrite',config);
@@ -237,7 +237,7 @@ test('chapter chat refreshes later characters, scene links, and reserves earlier
  const after=assemble(n,chapter.id,'card_chat','Rewrite using the new names.',config);
  assert(!before.manifest.some(x=>x.card_id===character.id));
  assert(after.manifest.some(x=>x.card_id===character.id&&x.form==='full'));
- assert(after.manifest.some(x=>x.card_id===unlinked.id));assert(after.manifest.some(x=>x.card_id===rule.id));
+ assert(!after.manifest.some(x=>x.card_id===unlinked.id));assert(!after.manifest.some(x=>x.card_id===rule.id));
  assert(after.text.includes('CURRENT CHARACTER BACKSTORY'));assert(after.text.includes('COUNCIL PLAN'));
  assert(after.text.includes('Rename Bolt-2 to Lumen.'));assert(after.text.endsWith('Current writer request: Rewrite using the new names.'));
  const restricted=assemble(n,chapter.id,'card_chat','Rewrite',config,1,true,true);
@@ -292,4 +292,46 @@ test('image adapters preserve native multimodal payloads for each provider',asyn
   if(kind==='anthropic')assert.equal(body.messages[0].content[0].source.media_type,'image/png');
   if(kind==='google')assert.equal(body.contents[0].parts[1].inline_data.data,'aGVsbG8=');
  }}finally{globalThis.fetch=original;}
+});
+
+test('tight context keeps whole recent drafts, flags omissions and preserves the request',async()=>{
+ const n=novel(),{assemble}=await import('../src/lib/server/ai/context');
+ const config={provider:'openai',modelWrite:'mock',modelStruct:'mock',budget:3000};
+ const latest='Current draft. '.repeat(400)+'Ending.';
+ const request='Revise the ending.';
+ const rows=['Keep the names.','Old draft. '.repeat(1500),'Revise.',latest,request];
+ rows.forEach((text,i)=>db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,created_at) VALUES(?,?,?,?,?,?)').run(n+i,n,'characters',i%2?'assistant':'user',text,1));
+ for(const cards of [true,false]){
+  const {text}=assemble(n,'characters','card_chat',request,config,1,cards);
+  assert(text.includes(latest));assert(text.includes('Keep the names.'));
+  assert(!text.includes('Old draft.'));assert(text.includes('omitted for space'));
+  assert(text.endsWith(request));assert(text.length<=config.budget*3.6);
+  assert.throws(()=>assemble(n,'characters','card_chat','x'.repeat(12000),config,1,cards),/exceeds the context budget/);
+ }
+});
+
+test('Neon keeps long revision histories past both the old token and message limits',async()=>{
+ const {modelWindow,contextBudget}=await import('../src/lib/server/ai/providers/models');
+ const {assemble}=await import('../src/lib/server/ai/context');
+ const n=novel(),config={provider:'google',modelWrite:'models/gemini-4-neon',modelStruct:'mock',budget:900000};
+ assert.equal(modelWindow(config.modelWrite),1048576);
+ assert.equal(contextBudget({...config,budget:undefined}),900000);
+ assert.equal(contextBudget({...config,budget:5000}),5000);
+ assert.equal(contextBudget({...config,budget:2000000}),943718);
+ assert.equal(contextBudget({...config,modelWrite:'unknown'}),19200);
+ const insert=db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,created_at) VALUES(?,?,?,?,?,?)');
+ for(let i=0;i<120;i++)insert.run(n+i,n,'chapters',i%2?'assistant':'user',i%2?'Scene '+i+' '+('Prose. '.repeat(7000))+'End '+i:'Instruction '+i,i);
+ for(const cards of [true,false]){
+  const result=assemble(n,'chapters','card_chat','Compare the endings.',config,1,cards);
+  assert.equal(result.budget,900000);
+  assert.equal(result.historyCount,120);
+  assert(result.text.includes('End 1\n\nuser: Instruction 2'));
+  assert(result.text.includes('End 119'));
+  assert(result.text.length>2_800_000);
+  const retry=assemble(n,'chapters','card_chat','Retry',config,.7,cards);
+  assert.equal(retry.budget,630000);
+  assert(retry.historyCount<120);
+  assert(retry.text.includes('End 119'));
+  assert(retry.text.length<=retry.budget*3.6);
+ }
 });

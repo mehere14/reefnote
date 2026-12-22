@@ -44,12 +44,15 @@ it('keeps new elements in turning-point story order and moves them with their tu
 
 it('explains empty turning-point rewrite requests without creating a change set',()=>{const {t}=fixture();expect(()=>g.startRewrite('n',{cause_type:'turning_point_edit',cause_ref:t.id,element_ids:[]})).toThrow('Add scenes under this turning point');expect(db.prepare('SELECT id FROM change_sets').all()).toHaveLength(0);});
 
-it('streams a scene draft into chat with an exact context snapshot and preserves it for revision',async()=>{
+it('streams and revises a scene draft without storing the request',async()=>{
  const {es,p}=fixture(),e=es[1];const ai=await import('../src/lib/server/ai/api');const calls:any[]=[];
  ai.setProviderFactory(()=>({stream:async function*(input:any){calls.push(input);yield calls.length===1?'The first draft.':'The revised draft.';},structured:async()=>{throw new Error('Draft chat must not auto-structure');},listModels:async()=>[],test:async()=>({ok:true,msg:''})}));
  const request=(path:string,method='GET',body?:any)=>ai.handleAI({url:new URL('http://localhost/api/'+path),request:new Request('http://localhost/api/'+path,{method,...(body?{body:JSON.stringify(body)}:{})})});
- const response=await request(`novels/n/turns`,'POST',{scope:e.scene_id,flow:'scene_draft',text:'Draft the scene.'});expect(response?.status).toBe(201);const {turnId}=await response!.json();const events=await(await request(`turns/${turnId}/stream`))!.text();expect(events).toContain('event: text');expect(events).toContain('The first draft.');expect(events).toContain('Exact AI request');expect(events).not.toContain('event: suggestions');
- const turn=await(await request(`turns/${turnId}`))!.json();const snapshot=turn.context_manifest.find((x:any)=>x.request).request;expect(snapshot.prompt).toBe(calls[0].messages[0].content);expect(snapshot.system).toBe(calls[0].system);expect(JSON.parse(snapshot.prompt).context.element.id).toBe(e.scene_id);expect(JSON.parse(snapshot.prompt).context.plot_scenes.map((scene:any)=>scene.prose)).toEqual(es.map(scene=>scene.prose.text));expect(JSON.parse(snapshot.prompt).target_prose).toBeUndefined();expect(s.getElement(e.scene_id).prose.text).toBe(e.prose.text);
+ const response=await request(`novels/n/turns`,'POST',{scope:e.scene_id,flow:'scene_draft',text:'Draft the scene.'});expect(response?.status).toBe(201);const {turnId}=await response!.json();const events=await(await request(`turns/${turnId}/stream`))!.text();expect(events).toContain('event: text');expect(events).toContain('The first draft.');expect(events).not.toContain('Exact AI request');expect(events).not.toContain('event: suggestions');
+ const turn=await(await request(`turns/${turnId}`))!.json();expect(turn.context_manifest.some((x:any)=>x.request)).toBe(false);
+ expect(turn.context_manifest.some((x:any)=>x.card_id===e.scene_id)).toBe(true);
+ const prompt=JSON.parse(calls[0].messages[0].content);
+ expect(prompt.context.element.id).toBe(e.scene_id);expect(prompt.context.plot_scenes.map((scene:any)=>scene.prose)).toEqual(es.map(scene=>scene.prose.text));expect(prompt.target_prose).toBeUndefined();expect(s.getElement(e.scene_id).prose.text).toBe(e.prose.text);
  const next=await(await request('novels/n/turns','POST',{scope:e.scene_id,flow:'card_chat',text:'Make the ending quieter.'}))!.json();await(await request(`turns/${next.turnId}/stream`))!.text();expect(calls[1].messages[0].content).toContain('The first draft.');expect(calls[1].messages[0].content).toContain('Make the ending quieter.');
  const message=db.prepare("SELECT id FROM messages WHERE turn_id=? AND role='assistant'").get(next.turnId) as any;const draft=g.draftFromMessage(e.scene_id,message.id);expect(s.getElement(e.scene_id).prose.text).toBe(e.prose.text);g.acceptProposal(draft.id,{payload:{text:'The finalized draft.'}});expect(s.getElement(e.scene_id).prose.text).toBe('The finalized draft.');
  await expect(request('novels/n/turns','POST',{scope:p.id,flow:'scene_draft'})).resolves.toMatchObject({status:404});
@@ -160,3 +163,20 @@ it('shares full deduplicated plot references with precise local sources and pres
  db.prepare('INSERT INTO novels(id,title,created_at,updated_at) VALUES(?,?,?,?)').run('other','Other',1,1);const foreign=c.createCard('other',{type:'character',title:'Foreign'});expect(()=>s.setReferenceLink('subplots',p.id,{card_id:foreign.id})).toThrow('in this novel');
 });
 it('preserves plot and turning point links when merging reference cards',()=>{const {p,t,j,m}=fixture();s.setReferenceLink('subplots',p.id,{card_id:j.id});s.setReferenceLink('turning-points',t.id,{card_id:j.id});s.mergeCards(j.id,m.id);const merged=s.plotCardPool(p.id).find(x=>x.id===m.id);expect(merged.sources.some((x:any)=>x.kind==='plot')).toBe(true);expect(merged.sources.some((x:any)=>x.kind==='turning_point')).toBe(true);});
+
+it('keeps plot and scene conversations past ten messages within the Neon budget',async()=>{
+ const {p,es}=fixture();
+ const {assemble}=await import('../src/lib/server/ai/context');
+ const config={provider:'google',modelWrite:'gemini-4-neon',modelStruct:'mock'};
+ for(const scope of [p.id,es[0].scene_id]){
+  const insert=db.prepare("INSERT INTO messages(id,novel_id,scope,role,text,created_at) VALUES(?,'n',?,?,?,?)");
+  const chat='chat-'+scope;
+  db.prepare("INSERT INTO chats(id,novel_id,scope,created_at,card_type,card_name) VALUES(?,'n',?,1,'scene','Test')").run(chat,scope);
+  for(let i=0;i<25;i++)insert.run(scope+i,scope,i%2?'assistant':'user','Message '+i,i);
+  db.prepare("UPDATE messages SET chat_id=? WHERE scope=?").run(chat,scope);
+  const pack=assemble('n',scope,'card_chat','Message 24',config);
+  expect(pack.historyCount).toBe(24);
+  expect(JSON.parse(pack.text).conversation[0].text).toBe('Message 0');
+  expect(pack.budget).toBe(900000);
+ }
+});

@@ -1,6 +1,6 @@
+import {base} from './test-server.mjs';
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
-const base=process.env.REEFNOTE_TEST_URL||'http://127.0.0.1:4318';
 async function api(path,method='GET',body){const response=await fetch(base+'/api/'+path,{method,...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})});const data=await response.json();assert(response.ok,JSON.stringify(data));return data;}
 const {novel}=await api('novels','POST',{title:'Style browser verification'});
 const {card:chapter}=await api(`novels/${novel.id}/cards`,'POST',{type:'chapter',title:'Departure'});
@@ -12,13 +12,18 @@ page.on('pageerror',e=>errors.push(e.stack));page.setDefaultTimeout(10000);conso
 try{
  await page.goto(`${base}/n/${novel.id}/styles`);
  console.log('Page loaded');await page.getByRole('button',{name:/Voice & Style/}).first().waitFor();
- await page.getByRole('button',{name:'Book voice',exact:true}).first().click();
+ await page.getByRole('button',{name:/Book voice/}).first().click();await page.getByRole('tab',{name:'Style',exact:true}).or(page.getByRole('button',{name:'Style',exact:true})).first().click();
  await page.getByRole('button',{name:'Choose from library',exact:true}).click();
  await page.getByRole('button',{name:'Lean & propulsive',exact:false}).click();
  await page.getByRole('button',{name:'Apply style',exact:true}).click();
  await page.getByRole('dialog').waitFor({state:'hidden'});
  const book=(await api(`novels/${novel.id}/cards?section=styles`))[0];assert(book.body.includes('Concrete verbs'));
  console.log('Opening scene');await page.goto(`${base}/n/${novel.id}/chapters/${scene.id}`);
+ // Scene style controls live in the details drawer, opened from the prose style summary.
+ const styleSummary=page.getByRole('button',{name:/^Style: Book voice/});
+ await styleSummary.click();
+ // The first click renders the controls, then expands the section.
+ await page.locator('#effective-style[open]').waitFor();
  await page.getByLabel('POV character').selectOption(character.id);
  await page.waitForFunction(()=>!document.querySelector('[aria-label="POV character"]')?.disabled);
  await page.getByRole('button',{name:'Choose from library',exact:true}).click();
@@ -32,10 +37,12 @@ try{
  await page.waitForFunction(()=>!document.querySelector('[aria-label="Style preset"]')?.disabled);
  await page.getByLabel('Style preset').selectOption('inherit');
  await page.waitForFunction(()=>!document.querySelector('[aria-label="Style preset"]')?.disabled);
- await page.getByRole('button',{name:/Style: Book voice/}).click();
+ await page.getByRole('button',{name:'Close details',exact:true}).click();
+ await styleSummary.click();
  assert(await page.locator('#effective-style').getAttribute('open')!==null);
  await page.screenshot({path:'/tmp/reefnote-style-browser/scene.png',fullPage:true});
  await page.goto(`${base}/n/${novel.id}/characters/${character.id}`);
+ await page.getByRole('button',{name:'Voice & style',exact:true}).click();
  await page.getByRole('button',{name:'+ Add voice',exact:true}).click();
  await page.getByRole('button',{name:'Choose from library',exact:true}).click();
  await page.getByRole('button',{name:'Terse soldier',exact:false}).click();
@@ -47,7 +54,7 @@ try{
  await page.getByRole('heading',{name:'Style library',exact:true}).waitFor();
  await page.getByRole('button',{name:'Lean & propulsive',exact:false}).click();
  await page.getByRole('button',{name:'Edit',exact:true}).click();
- await page.getByLabel('Library entry summary').fill('Edited from the browser test.');
+ await page.getByRole('textbox',{name:'Library entry summary',exact:true}).fill('Edited from the browser test.');
  await page.getByRole('button',{name:'Save entry',exact:true}).click();
  await page.getByText('Library entry saved',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Reset to default',exact:true}).click();
@@ -56,8 +63,9 @@ try{
  await page.setViewportSize({width:390,height:844});
  console.log('Opening scene');await page.goto(`${base}/n/${novel.id}/chapters/${scene.id}`);
  await page.getByRole('button',{name:'Details',exact:false}).last().click();
+ await page.getByRole('tab',{name:'Style',exact:true}).click();
  await page.getByLabel('Style preset').waitFor({state:'visible'});
  await page.screenshot({path:'/tmp/reefnote-style-browser/mobile.png',fullPage:true});
  assert.deepEqual(errors,[]);
  console.log('Browser checks passed: book library apply, scene preset/notes/POV, inheritance, effective preview, character voice preservation, Settings override/reset, and mobile Details.');
-}catch(error){console.log('Browser errors:',errors);await page.screenshot({path:'/tmp/reefnote-style-browser/failure.png',fullPage:true});throw error;}finally{await browser.close();await api(`novels/${novel.id}`,'DELETE');}
+}catch(error){console.log('Browser errors:',errors);await page.screenshot({path:'/tmp/reefnote-style-browser/failure.png',fullPage:true});throw error;}finally{await browser.close();}

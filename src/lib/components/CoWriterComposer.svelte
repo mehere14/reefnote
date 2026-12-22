@@ -1,4 +1,5 @@
 <script lang="ts">
+ import {panelMotion} from '$lib/panel-motion';
  import { tick } from 'svelte';
  import { api } from '$lib/api';
  import ExpandableEditor from './ExpandableEditor.svelte';
@@ -74,7 +75,7 @@
    <textarea bind:this={textarea} aria-label="Message to co-writer" {placeholder} value={text} rows="3" on:input={input}
     on:keydown={(event)=>{if(event.key==='Enter'&&!event.shiftKey&&!expanded&&!event.isComposing&&!pickerOpen){event.preventDefault();if(!attachmentsLoading)onSend();}}}></textarea>
    {#if pickerOpen}
-    <div class="card-picker" role="region" aria-label="Add card context">
+    <div transition:panelMotion class="card-picker" role="region" aria-label="Add card context">
      <div class="popover-heading"><strong>Add card context</strong><button type="button" class="plain" aria-label="Close card picker" on:click={()=>{pickerOpen=false;textarea.focus();}}>×</button></div>
      <input aria-label="Search context cards" placeholder="Find a card…" bind:value={query} on:input={()=>choice=''}/>
      <select bind:this={select} aria-label="Choose a context card" size="8" bind:value={choice} on:pointerdown={()=>keyboardSelection=false} on:change={()=>{if(!keyboardSelection)void choose();}} on:keydown={(event)=>{if(event.key==='Enter'){event.preventDefault();void choose();}else if(['ArrowDown','ArrowUp','Home','End','PageDown','PageUp'].includes(event.key)||event.key.length===1)keyboardSelection=true;}} disabled={loading}>
@@ -101,7 +102,7 @@
   </div>
  </div>
  {#if toolsOpen}
-  <div class="composer-tools" role="region" aria-label="Context and tools">
+  <div transition:panelMotion class="composer-tools" role="region" aria-label="Context and tools">
    <div class="popover-heading"><strong>Context & tools</strong><button type="button" class="plain" aria-label="Close context and tools" on:click={()=>toolsOpen=false}>×</button></div>
    <slot name="tools"/>
   </div>

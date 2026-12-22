@@ -1,3 +1,4 @@
+import {isNeon,neonDraftOutput} from '../../../model-context';
 import {getPrompt} from '../prompts';
 import db from '../../db';
 import {ulid} from 'ulid';
@@ -6,9 +7,18 @@ import {estimateGeminiCost, type GeminiUsage} from './gemini-cost';
 type RequestUsage = {input: number | null; output: number | null; gemini?: GeminiUsage; modelVersion?: string; finishReason?: string};
 export type Config={provider:string;apiKey?:string;baseUrl?:string;modelWrite:string;modelStruct:string;styleBudget?:number;budget?:number;temps?:{write?:number;struct?:number};contextWindow?:number;inlineOptions?:number;inlineBreak?:boolean;inlineModel?:'main'|'struct'};
 export type ImageInput={name:string;mime:string;data:string};
-export type Options={model:string;system:string;messages:Array<{role:string;content:string;images?:ImageInput[]}>;maxTokens:number;temperature:number;thinkingLevel?:'MEDIUM';signal?:AbortSignal};
+export type Options={model:string;system:string;messages:Array<{role:string;content:string;images?:ImageInput[]}>;maxTokens:number;temperature:number;thinkingLevel?:'MEDIUM';requireCompleteDraft?:boolean;signal?:AbortSignal};
 export interface Provider{listModels():Promise<Array<{id:string;contextWindow?:number}>>;stream(opts:Options):AsyncIterable<string>;structured<T>(opts:{model:string;system:string;prompt:string;schema:ZodType<T>;maxTokens:number;signal?:AbortSignal}):Promise<T>;test(model:string):Promise<{ok:boolean;msg:string}>;}
-export function providerError(e:any){const text=String(e?.message||e);if(/401|403|api.?key|unauthorized/i.test(text))return 'The provider rejected the API key. Check it in Settings.';if(/429|rate.?limit/i.test(text))return 'The provider is rate-limiting requests. Try again in a minute.';if(/context|token.*limit/i.test(text))return 'The request exceeds the model context window.';if(/fetch|network|ENOTFOUND|ECONN/i.test(text))return "Couldn't reach the provider.";return text;}
+export function draftOutput(c:Config,defaultLimit=8192){
+ const neon=c.provider==='google'&&isNeon(c.modelWrite);
+ return {
+  requireCompleteDraft:true,
+  maxTokens:neon?neonDraftOutput:defaultLimit,
+  thinkingLevel:neon?'MEDIUM' as const:undefined
+ };
+}
+class DraftOutputLimit extends Error {}
+export function providerError(e:any){if(e instanceof DraftOutputLimit)return e.message;const text=String(e?.message||e);if(/401|403|api.?key|unauthorized/i.test(text))return 'The provider rejected the API key. Check it in Settings.';if(/429|rate.?limit/i.test(text))return 'The provider is rate-limiting requests. Try again in a minute.';if(/context|token.*limit/i.test(text))return 'The request exceeds the model context window.';if(/fetch|network|ENOTFOUND|ECONN/i.test(text))return "Couldn't reach the provider.";return text;}
 export function createProvider(config:Config):Provider{
  const kind=config.provider;
  const defaults:Record<string,string>={openai:'https://api.openai.com/v1',openrouter:'https://openrouter.ai/api/v1',anthropic:'https://api.anthropic.com/v1',google:'https://generativelanguage.googleapis.com/v1beta',ollama:'http://127.0.0.1:11434'};
@@ -26,6 +36,7 @@ export function createProvider(config:Config):Provider{
    if(typeof data.modelVersion==='string')usage.modelVersion=data.modelVersion;
    usage.finishReason=data.candidates?.[0]?.finishReason??usage.finishReason;
   }
+  usage.finishReason=data.choices?.[0]?.finish_reason??data.delta?.stop_reason??usage.finishReason;
   if(data.error)throw new Error(redact(data.error.message||JSON.stringify(data.error)));
   if(kind==='google'){
    return data.candidates?.[0]?.content?.parts?.map((part:{thought?:boolean;text?:string})=>part.thought?'':part.text??'').join('')||'';
@@ -62,6 +73,12 @@ export function createProvider(config:Config):Provider{
    if(delta){hasText||=Boolean(delta.trim());yield delta;}
   }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
   o.signal?.throwIfAborted();
+  if(o.requireCompleteDraft&&['MAX_TOKENS','max_tokens','length'].includes(usage.finishReason||'')){
+   const thoughts=usage.gemini?.thoughtsTokenCount;
+   const breakdown=thoughts!=null&&usage.output!=null
+    ? ` Gemini used ${thoughts.toLocaleString('en-US')} tokens for thinking and ${usage.output.toLocaleString('en-US')} for text.`:'';
+   throw new DraftOutputLimit(`The model reached its ${o.maxTokens.toLocaleString('en-US')}-token output limit (${usage.finishReason}).${breakdown} The incomplete scene was not saved as a draft. Try splitting the scene into beats.`);
+  }
   if(kind==='google'&&!hasText){
    if(usage.finishReason==='MAX_TOKENS')throw new Error('Gemini used its output budget before producing a reply (MAX_TOKENS). Try sending your message again.');
    throw new Error('Gemini finished without returning a reply. Try sending your message again.');

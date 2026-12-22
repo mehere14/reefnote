@@ -1,7 +1,7 @@
+import {base} from './test-server.mjs';
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
-const base=process.env.REEFNOTE_TEST_URL||'http://127.0.0.1:4318';
 async function api(path,method='GET',body){const response=await fetch(base+'/api/'+path,{method,...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})});const data=await response.json();assert(response.ok,JSON.stringify(data));return data;}
 const {novel}=await api('novels','POST',{title:'Unified workspace verification'});
 const {card:chapter}=await api(`novels/${novel.id}/cards`,'POST',{type:'chapter',title:'Departure'});
@@ -36,7 +36,6 @@ try{
  await page.getByRole('button',{name:'Review & history',exact:true}).first().click();await page.getByRole('heading',{name:/^Proposals/}).waitFor();
  if(process.env.REEFNOTE_SMOKE_AI_URL){
   assert.equal(new URL(base).hostname,'127.0.0.1');
-  assert.equal(new URL(base).port,'4318');
   await api('settings','PUT',{provider:'openai_compatible',baseUrl:process.env.REEFNOTE_SMOKE_AI_URL,modelWrite:'mock',modelStruct:'mock'});
   const {card:house}=await api(`novels/${novel.id}/cards`,'POST',{type:'group',title:'House Oduya',body:'## Beliefs\n\nTrust the temple.'});
   const {card:clan}=await api(`novels/${novel.id}/cards`,'POST',{type:'group',title:'Ninth Clan',body:'## Taboos\n\nNever whistle.'});
@@ -72,7 +71,7 @@ try{
   await page.goto(`${base}/n/${novel.id}/plots?subplot=${subplot.id}&element=${e.scene_id}`);
   await page.getByRole('tab',{name:'Prose',exact:true}).waitFor();
  }
- await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'Chat',exact:true}).last().click();assert(await page.getByRole('textbox',{name:'Message to co-writer'}).isVisible());await page.screenshot({path:'/tmp/reefnote-unified-browser/phone-chat.png'});await page.getByRole('button',{name:'Story',exact:true}).click();assert(await page.getByRole('combobox',{name:'Switch plot'}).isVisible());
+ await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'Chat',exact:true}).last().click();await page.getByRole('textbox',{name:'Message to co-writer'}).waitFor();await page.screenshot({path:'/tmp/reefnote-unified-browser/phone-chat.png'});await page.getByRole('button',{name:'Story',exact:true}).click();await page.getByRole('combobox',{name:'Switch plot'}).waitFor();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  const railFit=await rail.evaluate(el=>{const footer=el.querySelector('.railfoot').getBoundingClientRect(),bounds=el.getBoundingClientRect();return footer.bottom<=bounds.bottom+1&&footer.top>=bounds.top;});assert(railFit,'Sidebar utilities remain inside the phone viewport');
  await rail.getByRole('button',{name:'Book options',exact:true}).click();await rail.getByRole('button',{name:'Light / dark',exact:true}).waitFor();await rail.getByRole('button',{name:'Book options',exact:true}).click();
@@ -80,4 +79,4 @@ try{
  await page.getByRole('button',{name:'Editor',exact:true}).click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:'/tmp/reefnote-unified-browser/phone-editor.png'});
  await page.goto(`${base}/n/${novel.id}/subplots?subplot=${subplot.id}`);await page.waitForURL(`**/plots?subplot=${subplot.id}`);await page.getByRole('button',{name:'Story',exact:true}).click();await page.getByRole('combobox',{name:'Switch plot'}).waitFor();
  assert.deepEqual(errors,[]);console.log('Unified section grids, card switching, chapter/subplot drilldowns, legacy links, and phone navigation passed.');
-}catch(error){console.log('URL',page.url());console.log('Page errors',errors);console.log((await page.locator('body').innerText()).slice(0,2200));await page.screenshot({path:'/tmp/reefnote-unified-browser/failure.png'});throw error;}finally{await browser.close();await api(`novels/${novel.id}`,'DELETE');}
+}catch(error){console.log('URL',page.url());console.log('Page errors',errors);console.log((await page.locator('body').innerText()).slice(0,2200));await page.screenshot({path:'/tmp/reefnote-unified-browser/failure.png'});throw error;}finally{await browser.close();}

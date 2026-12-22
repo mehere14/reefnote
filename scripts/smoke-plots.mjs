@@ -1,7 +1,7 @@
+import {base} from './test-server.mjs';
 import {chromium} from '@playwright/test';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
-const base=process.env.REEFNOTE_TEST_URL||'http://127.0.0.1:4318';
 async function api(path,method='GET',body){const r=await fetch(base+'/api/'+path,{method,...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})});const data=await r.json();assert(r.ok,JSON.stringify(data));return data;}
 const {novel}=await api('novels','POST',{title:'Plot simplification verification'});
 const notes='Joss notices suspicious power logs while Mira tries to hide her sabotage.';
@@ -17,4 +17,4 @@ try{
  await page.getByRole('button',{name:'Plot overview',exact:false}).first().click();await page.getByLabel('Premise',{exact:true}).waitFor();assert.equal(await page.locator('.rail [aria-label="Plot scenes"] .outline-row > button').filter({hasText:'Joss examines the logs'}).count(),1);await page.screenshot({path:'/tmp/reefnote-plots-browser/overview.png'});
  await page.goto(`${base}/n/${novel.id}/plots/${legacy.id}`);await page.waitForURL(`**/plots?subplot=${first.id}`);await page.getByLabel('Premise',{exact:true}).waitFor();assert.equal(await page.getByRole('region',{name:'Notes',exact:true}).count(),0);assert.equal((await api(`novels/${novel.id}/subplots`)).length,1);
  await page.setViewportSize({width:390,height:844});await page.getByRole('button',{name:'Story',exact:true}).click();await page.locator('.rail [aria-label="Plot scenes"]').getByRole('button',{name:/Joss examines the logs/}).first().click();await page.getByRole('button',{name:'Editor',exact:true}).click();await page.getByRole('heading',{name:'Write this scene',exact:true}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:'/tmp/reefnote-plots-browser/phone.png'});assert.deepEqual(errors,[]);console.log('One plot listing, notes-to-premise migration, legacy links, scene creation and prose editing passed on desktop and phone.');
-}catch(e){console.log('URL',page.url());console.log((await page.locator('body').innerText()).slice(0,1800));console.log(errors);await page.screenshot({path:'/tmp/reefnote-plots-browser/failure.png'});throw e;}finally{await browser.close();await api(`novels/${novel.id}`,'DELETE');}
+}catch(e){console.log('URL',page.url());console.log((await page.locator('body').innerText()).slice(0,1800));console.log(errors);await page.screenshot({path:'/tmp/reefnote-plots-browser/failure.png'});throw e;}finally{await browser.close();}

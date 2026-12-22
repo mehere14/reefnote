@@ -16,6 +16,12 @@ export function getManuscript(id: string): Manuscript {
   const novel = getNovel(id) as {id: string; title: string};
   const chapters = db.prepare("SELECT id,title FROM cards WHERE novel_id=? AND type='chapter' ORDER BY position,id").all(id) as {id:string;title:string}[];
   const scenes = db.prepare("SELECT c.parent_id,p.text FROM cards c JOIN scene_prose p ON p.scene_id=c.id WHERE c.novel_id=? AND c.type='scene' ORDER BY c.position,c.id").all(id) as {parent_id:string;text:string}[];
+  let number=0;
+  for(const chapter of chapters){
+   if(chapter.title.trim().toLowerCase()==='prologue')continue;
+   number++;
+   if(chapter.title==='Untitled chapter')chapter.title='Chapter '+number;
+  }
   return {id:novel.id, title:novel.title, chapters:chapters.map(chapter => ({title:chapter.title, scenes:scenes.filter(scene => scene.parent_id===chapter.id && scene.text.trim()).map(scene => scene.text)}))};
  })();
 }

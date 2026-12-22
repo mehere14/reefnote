@@ -1,10 +1,11 @@
+import {base} from './test-server.mjs';
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 
 const browser = await chromium.launch({channel:'chrome'});
 try {
  const page = await browser.newPage({colorScheme:'dark'});
- await page.goto(new URL('/settings', process.env.BASE_URL || 'http://127.0.0.1:4317').href);
+ await page.goto(new URL('/settings', base).href);
  const root = page.locator('html');
  const pick = name => page.getByRole('button',{name,exact:true}).click();
  await expect(root).toHaveAttribute('data-theme','dark');
