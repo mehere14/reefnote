@@ -11,6 +11,7 @@ await p.route('**/api/**',async r=>{
  let json=[{id:'fixture',title:'The Salt Clock'}]
  if(u.endsWith('/memory'))json={decisions:[]}
  else if(u.endsWith('/trace'))json={trace:null}
+ else if(u.endsWith('/pass'))json={pass:null}
  else if(u.endsWith('/plot-outline'))json={outline:null}
  else if(u.endsWith('/links'))json={link:{id:'l'}}
  else if(u.endsWith('/cards'))json=[{id:'ch',type:'chapter',title:'Tide'},{id:'s',parent_id:'ch',title:'Test scene',type:'scene'},{id:'h',title:'Bellwater pilots',type:'group'}]

@@ -1,0 +1,78 @@
+import {base} from './test-server.mjs';
+// Carry one change through seven scenes on a phone, through the real API and a simulated local provider.
+import {chromium} from '@playwright/test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdirSync} from 'node:fs';
+const story=[
+ ['Low water','Nerin slept until the bell rang. The clock read four.','Nerin slept until the bell rang.'],
+ ['The net loft','Petra found him curled in the nets, eyes shut. “Leave the lamp,” she said.','Petra found him curled in the nets, eyes shut.'],
+ ['Salt stairs','Nerin yawned and asked for a blanket. The stairs were wet.','Nerin yawned and asked for a blanket.'],
+ ['The long night','Nobody watched the door, because the diver was dreaming.','Nobody watched the door, because the diver was dreaming.'],
+ ['Borrowed bed','Ivo gave up his bed to the guest from the reef. He took the floor.','Ivo gave up his bed to the guest from the reef.'],
+ ['Second bell','She shook Nerin awake at the second bell.','She shook Nerin awake at the second bell.'],
+ ['The witness','“I saw nothing. I was asleep,” said Nerin. The clerk wrote it down.','“I saw nothing. I was asleep,” said Nerin.'],
+ ['The orchard','Petra’s cat slept among the pears.','']
+];
+const quotes=story.map(s=>s[2]).filter(Boolean);
+const labelled=prompt=>[...prompt.matchAll(/^\[(B\d+) · scene prose \d+ · (.+)\]\n([\s\S]*?)(?=\n\n\[B|\n*$(?![\s\S]))/gm)].map(m=>({source:m[1],text:m[3]}));
+const drafted=[];
+function reply(system,prompt){
+ if(system.includes('Give a verdict on every scene'))return {scenes:labelled(prompt).map(({source,text})=>{
+  const found=quotes.filter(q=>text.includes(q));
+  return {source,affected:!!found.length,why:found.length?'It shows one of the Tidefolk asleep.':'Only a cat sleeps here.',quotes:found};
+ })};
+ const scene=prompt.slice(prompt.lastIndexOf('<scene>')+7,prompt.lastIndexOf('</scene>'));
+ drafted.push(scene.trim());
+ return {edits:quotes.filter(q=>scene.includes(q)).map(find=>({find,replace:find+' His eyes stayed open.',kind:'fact',why:'Tidefolk do not sleep.'}))};
+}
+const fake=createServer(async(req,res)=>{
+ let body='';for await(const part of req)body+=part;
+ const {messages=[]}=JSON.parse(body||'{}');
+ const value=reply(messages[0]?.content||'',messages.at(-1)?.content||'');
+ res.writeHead(200,{'content-type':'text/event-stream'});
+ res.end('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(value)},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+});
+await new Promise(done=>fake.listen(0,'127.0.0.1',done));
+async function api(path,method='GET',body){
+ const r=await fetch(base+'/api/'+path,{method,...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})});
+ const data=await r.json();if(!r.ok)throw Error(path+' '+JSON.stringify(data));return data;
+}
+await api('settings','PUT',{provider:'openai',baseUrl:`http://127.0.0.1:${fake.address().port}/v1`,apiKey:'local-test',modelWrite:'writer',modelStruct:'struct',budget:20000});
+const {novel}=await api('novels','POST',{title:'The Salt Clock'}),root='novels/'+novel.id;
+const add=async(type,title,body,parentId)=>(await api(root+'/cards','POST',{type,title,body,parentId})).card;
+const tidefolk=await add('group','Tidefolk','People of the reef. They sleep at slack tide.'),nerin=await add('character','Nerin','A diver.');
+await api('links','POST',{fromId:nerin.id,toId:tidefolk.id,label:'member_of'});
+const chapter=await add('chapter','The tide',''),scenes={};
+const prose=async title=>api(`cards/${scenes[title]}/prose`);
+const write=async(title,text)=>api(`cards/${scenes[title]}/prose`,'PUT',{text,baseRev:(await prose(title)).rev});
+for(const [title,text] of story){scenes[title]=(await add('scene',title,'',chapter.id)).id;await write(title,text)}
+const book=async()=>JSON.stringify(await Promise.all(story.map(([title])=>prose(title).then(p=>p.text)))),original=await book();
+
+const shots='/tmp/reefnote-theatre-pass';mkdirSync(shots,{recursive:true});
+const browser=await chromium.launch({channel:'chrome',headless:true}),errors=[];
+try{
+ const p=await browser.newPage({viewport:{width:390,height:845}});
+ p.setDefaultTimeout(8000);p.on('pageerror',e=>errors.push(e.stack));
+ const panel=p.locator('.pass'),click=name=>panel.getByRole('button',{name,exact:true}).first().click();
+ const fits=async()=>assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Horizontal overflow');
+ try{
+  await p.goto(`${base}/n/${novel.id}/theatre`);
+  await p.getByText('Carry a change through the book',{exact:true}).click();
+  await panel.getByLabel('What changes',{exact:true}).fill('Tidefolk never sleep. They rest standing in salt water.');
+  await panel.getByLabel(/^Who or what/).selectOption(tidefolk.id);
+  await click('Find the affected scenes');
+  await panel.getByText('One sample · Low water').waitFor({timeout:20000});
+  assert.equal(await panel.getByRole('checkbox').count(),7);
+  await panel.getByText('1 scene not affected').click();await panel.getByText('Only a cat sleeps here.').waitFor();
+  assert.equal(drafted.length,1,'More than the sample was drafted');
+  await fits();await panel.screenshot({path:shots+'/scope.png'});
+  await panel.getByRole('checkbox',{name:'The witness'}).uncheck();
+  await p.waitForFunction(()=>document.querySelectorAll('.pass input:checked').length===6);
+  await p.reload();await panel.getByText('One sample · Low water').waitFor();
+  assert.equal(await panel.getByRole('checkbox',{name:'The witness'}).isChecked(),false,'The narrowed scope was lost');
+  assert.equal(await book(),original,'Finding scenes changed the book');
+  console.log('PASS seven matches, one exclusion, one sample and a narrowed scope');
+ }catch(e){await p.screenshot({path:shots+'/failure.png',fullPage:true});console.log((await p.locator('body').innerText()).slice(0,2500));throw e}
+ assert.deepEqual(errors,[]);
+}finally{await browser.close();fake.close()}

@@ -82,7 +82,7 @@ This first milestone can use the existing drafting services. It must work before
 
 ## 7. Propagate decisions across scenes
 
-- [ ] **DT-31 · W4** From one voice or species-behavior change, identify seven affected scenes and exclude an unrelated eighth. Explain each match, show one sample and let the author narrow the scope.
+- [x] **DT-31 · W4** From one voice or species-behavior change, identify seven affected scenes and exclude an unrelated eighth. Explain each match, show one sample and let the author narrow the scope. **Evidence** · [Pass tests](../tests/theatre-pass.test.ts) send every written scene to the Co-writer and require a verdict on each. Most of the seven matches never name the group, and the excluded eighth shares the word “slept”. Each match cites a passage found in the scene. An invented quotation is set aside. One sample is drafted, nothing else, and the narrowed scope survives a reload. Reading resumes after a failure without repeating finished parts. The [pass browser check](../scripts/smoke-theatre-pass.mjs) covers this on a phone. Simulated provider only.
 - [ ] **DT-32 · W3, W4** Prepare the approved pass across all selected scenes. Preserve protected text and separate style edits from factual corrections. Allow acceptance, revision or exclusion per passage.
 - [ ] **DT-33 · W4, W9** Recheck continuity across the revised sequence. Handle a concurrent Studio edit without overwriting it. Restore the accepted batch without reverting unrelated work.
 

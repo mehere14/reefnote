@@ -1,6 +1,7 @@
 import {memory} from '$lib/server/ai/theatre-memory';
 import {outline,createPlannedScene} from '$lib/server/ai/theatre-outline';
 import {trace} from '$lib/server/ai/theatre-trace';
+import {pass} from '$lib/server/ai/theatre-pass';
 import {theatreBatch} from '$lib/server/ai/theatre-batch';
 import {confirmChanges,retarget} from '$lib/server/ai/theatre-approval';
 import {objective} from '$lib/server/ai/theatre-objectives';
@@ -28,6 +29,7 @@ if(kind==='novels'){
  if(id&&action==='memory'&&['GET','POST'].includes(method))return memory(id,method==='POST'?await body():undefined);
  if(id&&action==='plot-outline'&&['GET','POST'].includes(method))return outline(id,method==='POST'?await body():undefined);
  if(id&&action==='trace'&&['GET','POST'].includes(method))return trace(id,method==='POST'?await body():undefined);
+ if(id&&action==='pass'&&['GET','POST'].includes(method))return pass(id,method==='POST'?await body():undefined);
  if(id&&action==='theatre-batch'&&method==='POST')return theatreBatch(id,await body());
  if(id&&action==='retarget'&&method==='POST')return retarget(id,await body());
  if(id&&action==='confirm-changes'&&method==='POST')return confirmChanges(id,await body());

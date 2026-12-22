@@ -7,6 +7,7 @@
  import ResponseContext from '$lib/components/ResponseContext.svelte';
  import TheatreMemory from '$lib/components/TheatreMemory.svelte';
  import TheatreTrace from '$lib/components/TheatreTrace.svelte';
+ import TheatrePass from '$lib/components/TheatrePass.svelte';
  import TheatreOutline from '$lib/components/TheatreOutline.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
  import {bodySections,sectionTarget} from '$lib/markdown-sections';
@@ -847,6 +848,7 @@
  {#key scene}<TheatreMemory {novel} {scene} message={last?.id||''} {cardName}/>{/key}
  <TheatreOutline {novel} onapplied={async()=>{cards=await api(path+'/cards')}}/>
  <TheatreTrace {novel} {cards} {scene} onexplore={text=>{question=text;void tick().then(()=>{const box=pane.querySelector<HTMLTextAreaElement>('.theatre-input textarea');box?.scrollIntoView({block:'center'});box?.focus()})}} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}} onprepared={p=>{suggestions=[...suggestions.filter(x=>x.id!==p.id),p];selected=[p.id];interpretations=[];decision='';show('review')}}/>
+ <TheatrePass {novel} {cards} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}}/>
  {/if}
  {#if linkEditor}
  <section class="linker">
