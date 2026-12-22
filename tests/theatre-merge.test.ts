@@ -2,6 +2,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {mergeBodies,getSection} from '../src/lib/markdown-sections';
 const db=(await import('../src/lib/server/db')).default;
 const routes=await import('../src/routes/api/[...path]/+server');
+const {storeSuggestion}=await import('../src/lib/server/ai/structure');
 const {savePrompt,resetPrompts}=await import('../src/lib/server/ai/prompts');
 
 const sent:any[]=[];
@@ -149,4 +150,29 @@ it('DT-30 • keeps a unique line under its own subheading when bodies merge',()
  expect(voice).toMatch(/### Dialogue\s+Dry\.\s+### Interior\s+Anxious\.$/);
  expect(voice.match(/Short\./g)).toHaveLength(1);
  expect(mergeBodies('## Voice\n\n### Dialogue\n\nShort.','## Voice\n\n### Dialogue\n\nShort.')).toBe('## Voice\n\n### Dialogue\n\nShort.');
+});
+
+it('merges a card with settled suggestions, restores their history and waits for pending ones',async()=>{
+ const {id,base,from,into,overlap,batch}=await dials();
+ const suggest=(text:string)=>storeSuggestion(id,from.id,'update_card',{card_id:from.id,field:'body',mode:'append',text},'Add a detail','',from.id)!;
+ // One approved in Theatre, one rejected.
+ const approved=suggest('It hums at low water.'),rejected=suggest('Gulls nest behind it.');
+ expect((await json('POST',base+'/confirm-changes',{branch:'main',confirmed:true,items:[{id:approved.id}]})).status).toBe(200);
+ expect((await json('POST','suggestions/'+rejected.id+'/reject',{})).status).toBe(200);
+ const history=()=>JSON.stringify([db.prepare('SELECT * FROM suggestions WHERE novel_id=? ORDER BY id').all(id),db.prepare('SELECT * FROM theatre_receipts ORDER BY suggestion').all()]);
+ const before=history();
+ expect(JSON.parse(before).map((rows:any[])=>rows.length)).toEqual([2,1]);
+ expect((await overlap()).body.blocked).toBeNull();
+ const preview=await batch('preview');
+ expect(preview.status,JSON.stringify(preview.body)).toBe(200);
+ expect(history()).toBe(before);
+ const applied=await batch('apply',{token:preview.body.token,confirmed:true});
+ expect(applied.status,JSON.stringify(applied.body)).toBe(200);
+ expect((await json('GET','cards/'+into.id)).body.card.body).toContain('It hums at low water.');
+ expect((await batch('restore',{token:applied.body.batch,confirmed:true})).body).toEqual({restored:true});
+ expect(history()).toBe(before);
+ // An undecided suggestion would be lost, so the author settles it first.
+ suggest('Its key is missing.');
+ expect((await overlap()).body.blocked).toBe('Review or dismiss the pending suggestion for “Old dial” first.');
+ expect((await batch('preview')).status).toBe(409);
 });

@@ -23,8 +23,10 @@ export function safeLeaf(n:string,id:string){
  const c=getCard(id);
  if(c.novel_id!==n||!['object','setting','character','rule','event','relationship','secret','theme','question'].includes(c.type))stop('Choose a standalone story card.');
  const refs=db.prepare(`SELECT m.name AS t,f."from" AS col FROM sqlite_master m,pragma_foreign_key_list(m.name) f
- WHERE m.type='table' AND f."table"='cards' AND m.name NOT IN ('links','versions','mentions')`).all() as any[];
+ WHERE m.type='table' AND f."table"='cards' AND m.name NOT IN ('links','versions','mentions','suggestions')`).all() as any[];
  for(const {t,col} of refs)if(db.prepare('SELECT 1 FROM "'+t+'" WHERE "'+col+'"=?').get(id))stop('Resolve dependent records in '+t+' before removing this card.');
+ // Settled suggestions are history and return with a restore. An undecided one still needs the author.
+ if(db.prepare("SELECT 1 FROM suggestions WHERE target_card_id=? AND status='pending'").get(id))stop('Review or dismiss the pending suggestion for “'+c.title+'” first.');
  if(db.prepare("SELECT 1 FROM links WHERE (from_id=? OR to_id=?) AND label IN ('POV','uses_style','member_of')").get(id,id))stop('Resolve special links in Studio first.');
  return c;
 }
@@ -78,7 +80,9 @@ function run(n:string,op:Request){
     if(fromId!==toId&&!db.prepare('SELECT 1 FROM links WHERE from_id=? AND to_id=? AND label=?').get(fromId,toId,l.label))createLink({fromId,toId,label:l.label});
    }
   }
-  removed={card:db.prepare('SELECT * FROM cards WHERE id=?').get(c.id),versions:db.prepare('SELECT *,hex(snapshot) AS bytes FROM versions WHERE card_id=?').all(c.id).map((v:any)=>({...v,snapshot:undefined}))};
+  removed={card:db.prepare('SELECT * FROM cards WHERE id=?').get(c.id),versions:db.prepare('SELECT *,hex(snapshot) AS bytes FROM versions WHERE card_id=?').all(c.id).map((v:any)=>({...v,snapshot:undefined})),
+   suggestions:db.prepare('SELECT * FROM suggestions WHERE target_card_id=? ORDER BY rowid').all(c.id),
+   receipts:db.prepare('SELECT r.* FROM theatre_receipts r JOIN suggestions s ON s.id=r.suggestion WHERE s.target_card_id=?').all(c.id)};
   const named=db.prepare('SELECT DISTINCT element_id FROM mentions WHERE card_id=?').pluck().all(c.id) as string[];
   db.prepare('DELETE FROM cards WHERE novel_id=? AND id=?').run(n,c.id);
   // Scenes that used the old name now refer to the merged card.
@@ -105,9 +109,11 @@ function restore(n:string,op:Request){
  }
  for(const l of next)db.prepare('DELETE FROM links WHERE id=? AND novel_id=?').run(l.id,n);
  if(removed){
-  const c=removed.card;
-  const keys=Object.keys(c);
-  db.prepare('INSERT INTO cards ('+keys.join(',')+') VALUES ('+keys.map(k=>'@'+k).join(',')+')').run(c);
+  const insert=(table:string,row:any)=>{const keys=Object.keys(row);db.prepare('INSERT INTO '+table+' ('+keys.join(',')+') VALUES ('+keys.map(k=>'@'+k).join(',')+')').run(row)};
+  insert('cards',removed.card);
+  // Batches saved before suggestions were kept have neither list.
+  for(const row of removed.suggestions||[])insert('suggestions',row);
+  for(const row of removed.receipts||[])insert('theatre_receipts',row);
   for(const v of removed.versions)db.prepare('INSERT INTO versions(id,card_id,note,snapshot,source,suggestion_id,created_at) VALUES(?,?,?,?,?,?,?)').run(v.id,v.card_id,v.note,Buffer.from(v.bytes,'hex'),v.source,v.suggestion_id,v.created_at);
  }
  for(const {id,before} of changes){

@@ -6,7 +6,14 @@ Each checkbox is both a requirement and a task. W1–W9 refer to the workflow ta
 
 ## Progress log
 
-- **DT-28 completed, DT-29 is next** · Follow a local practice into the story, using the same reading as DT-27.
+- **DT-29 to DT-36 merged, DT-37 is next. DT-35 stays open** · Built in three parallel branches and tested together. Simulated provider only.
+- **Fixed after merging** · A card that ever had a suggestion could not be merged or deleted in Theatre. Settled suggestions no longer block it, and a restore brings their history back. A pending suggestion must be reviewed first.
+- **DT-36 completed** · Keep evidence, extrapolation, invention and canon apart, with deliberate exceptions.
+- **DT-35 partly built** · Questions are answered from supplied material with citations. No research tool is connected, so web access is shown as unavailable.
+- **DT-34 completed** · Read attachments, images and pasted dossiers with checked quotations and card conflicts.
+- **DT-31 to DT-33 completed** · Carry one change through every affected scene, recheck continuity and restore the batch in one action.
+- **DT-29 and DT-30 completed** · Compare a draft with the saved scene and check a repair. List what two cards share before a merge.
+- **DT-28 completed** · Follow a local practice into the story, using the same reading as DT-27.
 - **DT-27 completed** · Trace a proposed change through the book. The background reading code is now shared with plot reconstruction.
 - **DT-23 to DT-26 completed** · Decision memory, recall across chats, plot reconstruction and structure proposals. Exercised with simulated provider responses. A configured provider has not been tried.
 - **Audit of DT-01 to DT-22** · Corrected six defects, five of them with [regression tests](../tests/theatre-audit.test.ts). Revisions now use the drafting or dialogue prompt and refuse truncated output. Private approval turns no longer enter later context. Investigations use the normal context recipe with whole cards and tolerate a deleted source. Merges keep section headings. “Create a card for…” prepares a card. Passage anchors no longer send a literal line-break code, which has no automated test.
