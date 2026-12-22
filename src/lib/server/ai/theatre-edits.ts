@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import DiffMatchPatch from 'diff-match-patch';
 import {missingLines} from '../../theatre';
 
 /** Checked replacements in saved prose. Nothing here calls a model or writes to the book. */
@@ -45,4 +46,30 @@ export function checkEdits(prose:string,drafts:Draft[],guard:Guard){
   else edits.push(placed);
  }
  return {edits:edits.sort((a,b)=>a.start-b.start),blocked};
+}
+/** Where an accepted passage sits in the saved prose, with the wording it replaced. */
+export type Saved={ref:string;start:number;end:number;before:string};
+export function savedRanges(edits:(Placed&{ref:string})[]):Saved[]{
+ let shift=0;
+ return [...edits].sort((a,b)=>a.start-b.start).map(e=>{
+  const start=e.start+shift;
+  shift+=e.replace.length-(e.end-e.start);
+  return {ref:e.ref,start,end:start+e.replace.length,before:e.find};
+ });
+}
+/** Put earlier wording back around later work. A passage that was itself rewritten is reported and left alone. */
+export function revert(saved:string,current:string,ranges:Saved[]){
+ const dmp=new DiffMatchPatch(),diffs=dmp.diff_main(saved,current);
+ // Drop coincidental matches inside a rewrite, so a passage counts as intact only when it really is.
+ dmp.diff_cleanupSemantic(diffs);
+ const kept:{from:number;to:number;at:number}[]=[];
+ let from=0,at=0;
+ for(const [op,part] of diffs){
+  if(op===0)kept.push({from,to:from+part.length,at});
+  if(op!==1)from+=part.length;
+  if(op!==-1)at+=part.length;
+ }
+ const found=ranges.map(r=>({...r,within:kept.find(k=>k.from<=r.start&&r.end<=k.to)}));
+ return {rewritten:found.filter(r=>!r.within).map(r=>r.ref),
+  text:applyEdits(current,found.flatMap(r=>r.within?[{start:r.start-r.within.from+r.within.at,end:r.end-r.within.from+r.within.at,replace:r.before}]:[]))};
 }

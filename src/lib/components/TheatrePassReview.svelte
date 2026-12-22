@@ -11,8 +11,15 @@
  $: undecided=edits.filter((e:any)=>e.decision==='pending');
  $: accepted=edits.filter((e:any)=>e.decision==='accepted');
  $: changedScenes=pass.scenes.filter((s:any)=>s.edits.some((e:any)=>e.decision==='accepted')).length;
+ $: changed=pass.scenes.filter((s:any)=>(s.changed||s.missing)&&s.edits.some((e:any)=>e.decision!=='excluded'));
+ $: later=edits.filter((e:any)=>e.rewritten);
+ $: restorable=pass.scenes.filter((s:any)=>!s.missing).flatMap((s:any)=>s.edits).filter((e:any)=>e.decision==='accepted'&&!e.rewritten).length;
+ $: issues=pass.check?.finished?[
+  {title:'Conflicts found',items:pass.check.issues.filter((i:any)=>!i.inferred)},
+  {title:'Possible, but assumed',items:pass.check.issues.filter((i:any)=>i.inferred)}].filter(g=>g.items.length):[];
  $: unfinished=pass.scenes.filter((s:any)=>s.status!=='ready');
  $: open=pass.status==='ready';
+ const passage=(ref:string)=>edits.find((e:any)=>e.ref===ref);
  const refs=(list:any[])=>list.map(e=>e.ref);
  const count=(n:number,word:string)=>n+' '+word+(n===1?'':'s');
  async function revise(edit:string){
@@ -30,13 +37,16 @@
  {#if s.status==='failed'}<p role="status">{s.error} The other scenes are unaffected.</p>
  {:else if s.status==='waiting'}<p><small>Not prepared yet.</small></p>
  {:else if !s.edits.length}<p><small>No usable changes were suggested.</small></p>{/if}
- {#if open&&(s.status==='failed'||!s.edits.length)}<div class="row"><button disabled={busy} on:click={()=>send('retry',{scene:s.scene})}>Retry {s.title}</button><button disabled={busy} on:click={()=>send('leave',{scene:s.scene})}>Leave out {s.title}</button></div>{/if}
+ {#if s.missing}<p role="status">This scene was deleted.</p>
+ {:else if open&&s.changed}<p role="status">You edited this scene after these passages were prepared. Your edit is safe and stays as it is. Prepare a fresh review to revise the current text.</p>{/if}
+ {#if open&&(s.missing||s.changed)}<div class="row">{#if !s.missing}<button disabled={busy} on:click={()=>send('retry',{scene:s.scene})}>Review {s.title} again</button>{/if}<button disabled={busy} on:click={()=>send('leave',{scene:s.scene})}>Leave out {s.title}</button></div>
+ {:else if open&&(s.status==='failed'||!s.edits.length)}<div class="row"><button disabled={busy} on:click={()=>send('retry',{scene:s.scene})}>Retry {s.title}</button><button disabled={busy} on:click={()=>send('leave',{scene:s.scene})}>Leave out {s.title}</button></div>{/if}
  {#each kinds as k}{@const group=s.edits.filter((e:any)=>e.kind===k.kind)}{#if group.length}
  <h4>{k.title}</h4>
  {#each group as e}
  <div class="passage" class:out={e.decision==='excluded'}>
  <article>{#each wordDiff(e.find,e.replace) as [kind,part]}{#if kind===1}<ins>{part}</ins>{:else if kind===-1}<del>{part}</del>{:else}{part}{/if}{/each}</article>
- <p><small>{labels[e.decision]}{e.revised?' · Your wording':''}{e.why?' · '+e.why:''}{e.relabeled?' · Offered as style, but it changes a number or a name.':''}</small></p>
+ <p><small>{labels[e.decision]}{e.revised?' · Your wording':''}{e.why?' · '+e.why:''}{e.rewritten?' · Rewritten since. Restoring leaves it as it is.':''}{e.relabeled?' · Offered as style, but it changes a number or a name.':''}</small></p>
  {#if open}
  {#if editing===e.ref}
  <label>Your wording<textarea rows="4" bind:value={text}></textarea></label>
@@ -51,11 +61,29 @@
  <button on:click={()=>openCard(s.scene)}>Open {s.title}</button>
 </section>
 {/each}
+{#if open||pass.status==='saved'}{#each issues as group}
+<h3>{group.title}</h3>
+{#each group.items as i}<section><p>{i.text}</p><p><small>{i.why}</small></p>
+ {#if i.assumptions.length}<p>Assumes · {i.assumptions.join(' · ')}</p>{/if}
+ <blockquote>{i.quote}<br/><small>{i.title} · {i.form}</small></blockquote>
+ {#if passage(i.edit)}<blockquote>{passage(i.edit).replace}<br/><small>Revised passage</small></blockquote>{/if}</section>{/each}
+{/each}
+{#if pass.check?.finished&&pass.check.unverified.length}<h3>Set aside without a matching quotation</h3><ul>{#each pass.check.unverified as u}<li>{u}</li>{/each}</ul>{/if}{/if}
+{#if pass.status==='saved'}
+ {#if later.length}<p role="status">{count(later.length,'passage')} rewritten since saving. Restoring keeps your later wording there.</p>{/if}
+ {#if restorable}<button disabled={busy} on:click={()=>send('restore',{confirmed:true,keep:refs(later)})}>Restore {count(restorable,'passage')} to the earlier wording</button>
+ <p><small>One action for the whole batch. Everything else you have written since stays.</small></p>{/if}
+{/if}
 {#if pass.left.length}<p><small>Left out · {pass.left.join(', ')}</small></p>{/if}
 {#if open}
  {#if unfinished.length}<p role="status">Retry or leave out {unfinished.map((s:any)=>s.title).join(', ')} before saving.</p>
+ {:else if changed.length}<p role="status">Review or leave out {changed.map((s:any)=>s.title).join(', ')} before saving.</p>
  {:else if undecided.length}<p role="status">{count(undecided.length,'passage')} left to decide. Nothing is saved yet.</p>
- {:else if accepted.length}<slot/>
+ {:else if accepted.length}
+ <h3>Continuity</h3>
+ {#if pass.check?.finished&&pass.check.current}<p role="status">{pass.check.issues.length?'Rechecked against the whole book.':'Rechecked against the whole book. No conflicts found.'}</p>
+ {:else}<p><small>{pass.check?'Something has changed since the last recheck.':'The accepted passages have not been rechecked.'} A recheck reads every card and scene with them in place.</small></p>
+ <button disabled={busy} on:click={()=>send('check')}>{pass.check?'Recheck again':'Recheck continuity'}</button>{/if}
  <button class="primary" disabled={busy} on:click={()=>send('save',{confirmed:true})}>Save {count(accepted.length,'passage')} in {count(changedScenes,'scene')}</button>
  {:else}<p role="status">Every passage is left out, so there is nothing to save.</p>{/if}
 {/if}

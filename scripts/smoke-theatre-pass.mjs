@@ -23,6 +23,11 @@ function reply(system,prompt){
   const found=quotes.filter(q=>text.includes(q));
   return {source,affected:!!found.length,why:found.length?'It shows one of the Tidefolk asleep.':'Only a cat sleeps here.',quotes:found};
  })};
+ if(system.includes('Recheck the revised sequence')){
+  const revised=JSON.parse(prompt.match(/^Revised passages: (.+)$/m)[1]),words='They sleep at slack tide';
+  assert(prompt.includes('Nerin stood in the brine'),'The recheck read the saved text');
+  return {issues:[{edit:revised[0].ref,source:'B'+prompt.slice(0,prompt.indexOf(words,prompt.indexOf('\n[B'))).match(/\[B(\d+) ·/g).at(-1).match(/\d+/)[0],quote:words,text:'The group card still says they sleep.',why:'The scene shows him awake.',assumptions:[]}]};
+ }
  const scene=prompt.slice(prompt.lastIndexOf('<scene>')+7,prompt.lastIndexOf('</scene>'));
  drafted.push(scene.trim());
  if(broken&&scene.includes('yawned'))return {cut:true};
@@ -99,11 +104,45 @@ try{
   assert.equal(await book(),original,'Reviewing changed the book');
   assert.equal(await save.textContent(),'Save 6 passages in 6 scenes');
   console.log('PASS one failed scene retried, style and facts apart, a decision for each passage');
+  await click('Recheck continuity');
+  await panel.getByText('The group card still says they sleep.').waitFor({timeout:20000});
+  await panel.getByText('Rechecked against the whole book.').waitFor();
+  assert.equal(await book(),original,'Rechecking changed the book');
+  await fits();
+  // Edit a scene in Studio meanwhile. Saving from this page must not overwrite it.
+  await write('Second bell',story[5][1]+' Rain fell.');
+  await save.click();await panel.getByText(/^Changed since this pass was prepared · Second bell/).waitFor();
+  assert.equal((await prose('Second bell')).text,story[5][1]+' Rain fell.');
+  assert.equal((await prose('Low water')).text,story[0][1],'A refused save wrote another scene');
+  // The way forward appears without a reload.
+  await click('Review Second bell again');
+  const bell=panel.getByRole('region',{name:'Second bell'});
+  await bell.getByText(/^Undecided/).waitFor({timeout:20000});
+  assert.equal(drafted.length,9);
+  await bell.getByRole('button',{name:'Accept'}).click();
+  await panel.getByText(/Something has changed since the last recheck/).waitFor();
+  await fits();await bell.screenshot({path:shots+'/fresh-review.png'});
+  console.log('PASS recheck and a Studio edit kept');
   await save.click();await panel.getByText(/^Saved\./).waitFor();
   assert.equal((await prose('Low water')).text,'Nerin stood in the brine until the bell rang. The clock read four.');
   assert((await prose('The net loft')).text.includes('“Leave the lamp,” she said.'));
   assert.equal((await prose('The witness')).text,story[6][1]);
+  assert.equal((await prose('Second bell')).text,story[5][1]+' His eyes stayed open. Rain fell.');
   console.log('PASS accepted passages saved');
+  // Later work in a revised scene and elsewhere survives the restore.
+  await write('Low water',(await prose('Low water')).text+' A gull landed.');
+  await write('The orchard','Plums now.');
+  await write('Salt stairs','The stairs were gone.');
+  await p.reload();await panel.getByText(/^1 passage rewritten since saving/).waitFor();
+  await fits();await p.screenshot({path:shots+'/saved.png'});
+  await click('Restore 5 passages to the earlier wording');await panel.getByText(/^Restored\./).waitFor();
+  assert.equal((await prose('Low water')).text,story[0][1]+' A gull landed.');
+  assert.equal((await prose('Second bell')).text,story[5][1]+' Rain fell.');
+  assert.equal((await prose('Salt stairs')).text,'The stairs were gone.');
+  assert.equal((await prose('The orchard')).text,'Plums now.');
+  assert.equal((await prose('Borrowed bed')).text,story[4][1]);
+  await click('Finish this pass');await p.getByText('Carry a change through the book',{exact:true}).waitFor();
+  console.log('PASS batch restored in one action, later work kept');
  }catch(e){await p.screenshot({path:shots+'/failure.png',fullPage:true});console.log((await p.locator('body').innerText()).slice(0,2500));throw e}
  assert.deepEqual(errors,[]);
 }finally{await browser.close();fake.close()}

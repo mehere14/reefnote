@@ -318,3 +318,139 @@ it('DT-32 • writes every accepted scene or none of them',async()=>{
  expect((await s.get()).status).toBe('ready');
  expect((await s.act('save',{confirmed:true})).status).toBe(200);
 });
+
+const isChecking=(system:string)=>system.includes('Recheck the revised sequence');
+const refAt=(prompt:string,words:string)=>'B'+prompt.slice(0,prompt.indexOf(words,prompt.indexOf('\n[B'))).match(/\[B(\d+) ·/g)!.at(-1)!.match(/\d+/)![0];
+const edited=(prompt:string,title:string)=>JSON.parse(prompt.match(/^Revised passages: (.+)$/m)![1]).find((e:any)=>e.scene===title).ref;
+const checking=(prompt:string)=>({issues:[
+ ...(prompt.includes('They sleep at slack tide')?[{edit:edited(prompt,'Low water'),source:refAt(prompt,'They sleep at slack tide'),quote:'They sleep at slack tide',text:'The group card still says they sleep.',why:'The revised scene shows him awake.',assumptions:[]}]:[]),
+ ...(prompt.includes('I was asleep')?[{edit:edited(prompt,'Low water'),source:refAt(prompt,'I was asleep'),quote:'I was asleep',text:'Nerin may be lying.',why:'He now never sleeps.',assumptions:['Nerin means that night']}]:[]),
+ ...(prompt.includes('Low water')?[{edit:edited(prompt,'Low water'),source:refAt(prompt,'Low water'),quote:'the bell never rang',text:'Invented.',why:'No such line.',assumptions:[]}]:[])]});
+const thorough:Reply=(prompt,system)=>isChecking(system)?checking(prompt):cooperative(prompt,system);
+
+it('DT-33 • rechecks the revised sequence against the whole book before anything is saved',async()=>{
+ const s=await salt();
+ savePrompt('flow.check','Custom continuity voice.');
+ model(thorough);
+ let p=await prepared(s,['Low water','Second bell']);
+ const [a,b]=every(p);
+ expect((await s.act('check')).status).toBe(409);
+ await s.act('decide',{edits:[a],decision:'accepted'});
+ await s.act('decide',{edits:[b],decision:'excluded'});
+ const before=s.book(),count=sent.length;
+ expect((await s.act('check')).status).toBe(200);
+ p=await s.finish();
+ expect(p,p.error).toMatchObject({status:'ready',phase:'review'});
+ const read=sent.slice(count).map(x=>x.prompt).join('\n');
+ // Accepted wording replaces the saved wording. A passage left out keeps its original, and unaffected scenes are read too.
+ for(const words of [revised(quoted[0][1])+' The clock read four.',story[5][1],story[7][1]])expect(read).toContain(words);
+ expect(sent.at(-1)!.system).toContain('Custom continuity voice.');
+ expect(p.check).toMatchObject({current:true,finished:true,unverified:['Invented.']});
+ expect(p.check.issues).toMatchObject([
+  {edit:a,title:'Tidefolk',form:'group card',quote:'They sleep at slack tide',inferred:false},
+  {edit:a,title:'The witness',scene:s.scenes['The witness'],inferred:true,assumptions:['Nerin means that night']}]);
+ expect(s.book()).toBe(before);
+ // A later decision or a later Studio edit anywhere makes the check out of date.
+ await s.act('decide',{edits:[b],decision:'accepted'});
+ expect((await s.get()).check.current).toBe(false);
+ await s.act('decide',{edits:[b],decision:'excluded'});
+ expect((await s.get()).check.current).toBe(true);
+ await s.write('The orchard','Petra’s cat slept among the plums.');
+ expect((await s.get()).check.current).toBe(false);
+});
+
+it('DT-33 • keeps the reviewed passages when a recheck fails',async()=>{
+ const s=await salt();
+ model((prompt,system)=>{if(isChecking(system))throw Error('offline');return cooperative(prompt,system)});
+ let p=await prepared(s,['Low water']);
+ await s.act('decide',{edits:every(p),decision:'accepted'});
+ await s.act('check');
+ p=await s.finish();
+ expect(p).toMatchObject({status:'failed',phase:'checking'});
+ expect((await s.act('back')).status).toBe(200);
+ p=await s.get();
+ expect(p).toMatchObject({status:'ready',phase:'review'});
+ expect(p.check).toBeUndefined();
+ expect(p.scenes[0].edits[0].decision).toBe('accepted');
+ expect((await s.act('save',{confirmed:true})).status).toBe(200);
+});
+
+it('DT-33 • never overwrites a scene edited in Studio and asks for a fresh review of it',async()=>{
+ const s=await salt();
+ let during=true;
+ model((prompt,system)=>{
+  // The author edits this scene in Studio while its revision is being written.
+  if(during&&!isReading(system)&&target(prompt)===story[5][1]){during=false;
+   db.prepare('UPDATE scene_prose SET text=?,rev=rev+1 WHERE scene_id=?').run(story[5][1]+' Rain fell.',s.scenes['Second bell'])}
+  return thorough(prompt,system);
+ });
+ let p=await prepared(s,['Low water','Salt stairs','Second bell']);
+ expect(p.scenes.map((x:any)=>x.changed)).toEqual([false,false,true]);
+ await s.act('decide',{edits:every(p),decision:'accepted'});
+ await s.write('Low water','A new opening. '+story[0][1]);
+ expect((await s.get()).scenes.map((x:any)=>x.changed)).toEqual([true,false,true]);
+ const before=s.book();
+ const refused=await s.act('save',{confirmed:true});
+ expect(refused.status).toBe(409);
+ expect(refused.body.error).toMatch(/Low water, Second bell/);
+ expect((await s.act('check')).status).toBe(409);
+ expect(s.book()).toBe(before);
+ const count=sent.length;
+ for(const title of ['Low water','Second bell']){
+  expect((await s.act('retry',{scene:s.scenes[title]})).status).toBe(200);
+  p=await s.finish();
+ }
+ expect(sent.slice(count).map(x=>target(x.prompt))).toEqual(['A new opening. '+story[0][1],story[5][1]+' Rain fell.']);
+ // Fresh text needs a fresh decision. The untouched scene keeps its own.
+ expect(p.scenes.map((x:any)=>[x.changed,x.edits[0].decision])).toEqual([[false,'pending'],[false,'accepted'],[false,'pending']]);
+ await s.act('decide',{edits:every(p),decision:'accepted'});
+ expect((await s.act('save',{confirmed:true})).status).toBe(200);
+ expect((await s.read('Low water')).text).toBe('A new opening. '+revised(quoted[0][1])+' The clock read four.');
+ expect((await s.read('Second bell')).text).toBe(revised(quoted[5][1])+' Rain fell.');
+});
+
+it('DT-33 • restores the accepted batch as one action and keeps later work',async()=>{
+ const s=await salt();
+ model(cooperative);
+ let p=await prepared(s,['Low water','Salt stairs','Second bell','The witness']);
+ await s.act('decide',{edits:every(p),decision:'accepted'});
+ expect((await s.act('restore',{confirmed:true})).status).toBe(409);
+ await s.act('save',{confirmed:true});
+ // Later work in a revised scene, in another scene and on a card.
+ await s.write('Low water','A new opening. '+(await s.read('Low water')).text+' A gull landed.');
+ await s.write('The orchard','Plums now.');
+ const card=(await json('GET','cards/'+s.tidefolk.id)).body.card;
+ await json('PATCH','cards/'+card.id,{body:'They never sleep.',baseRev:card.rev});
+ await json('DELETE','cards/'+s.scenes['The witness']);
+ p=await s.get();
+ expect(p.scenes.map((x:any)=>x.missing)).toEqual([false,false,false,true]);
+ expect((await s.act('restore')).status).toBe(400);
+ const restored=await s.act('restore',{confirmed:true});
+ expect(restored.status,JSON.stringify(restored.body)).toBe(200);
+ expect(restored.body.pass.status).toBe('restored');
+ expect((await s.read('Low water')).text).toBe('A new opening. '+story[0][1]+' A gull landed.');
+ expect((await s.read('Salt stairs')).text).toBe(story[2][1]);
+ expect((await s.read('Second bell')).text).toBe(story[5][1]);
+ expect((await s.read('The orchard')).text).toBe('Plums now.');
+ expect((await json('GET','cards/'+card.id)).body.card.body).toBe('They never sleep.');
+ expect((await s.act('restore',{confirmed:true})).status).toBe(409);
+});
+
+it('DT-33 • stops a restore that would undo a later rewrite unless the author keeps it',async()=>{
+ const s=await salt();
+ model(cooperative);
+ let p=await prepared(s,['Low water','Second bell']);
+ const [a]=every(p);
+ await s.act('decide',{edits:every(p),decision:'accepted'});
+ await s.act('save',{confirmed:true});
+ await s.write('Low water','Nerin counted the tide until dawn. The clock read four.');
+ p=await s.get();
+ expect(p.scenes.map((x:any)=>x.edits[0].rewritten)).toEqual([true,false]);
+ const before=s.book(),refused=await s.act('restore',{confirmed:true});
+ expect(refused.status).toBe(409);
+ expect(refused.body.error).toContain('Low water');
+ expect(s.book()).toBe(before);
+ expect((await s.act('restore',{confirmed:true,keep:[a]})).status).toBe(200);
+ expect((await s.read('Low water')).text).toBe('Nerin counted the tide until dawn. The clock read four.');
+ expect((await s.read('Second bell')).text).toBe(story[5][1]);
+});

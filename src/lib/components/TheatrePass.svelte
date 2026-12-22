@@ -19,8 +19,12 @@
   try{
    pass=(await api(path,action?'POST':'GET',action&&{branch:'main',action,...(action==='start'?{}:{id:pass.id,rev:pass.rev}),...extra})).pass;
    loaded=true;
-   if(action==='save')onsaved(pass.scenes.map((s:any)=>s.scene));
-  }catch(e){error=(e as Error).message}
+   if(action==='save'||action==='restore')onsaved(pass.scenes.map((s:any)=>s.scene));
+  }catch(e){
+   error=(e as Error).message;
+   // A refusal usually means the book moved on. Show what changed and what can be done.
+   if(action)try{pass=(await api(path)).pass}catch{ /* Keep the original error. */ }
+  }
   finally{busy=false}
  }
  async function restart(){
@@ -32,7 +36,7 @@
   const scenes=on?[...pass.selected,scene]:pass.selected.filter((id:string)=>id!==scene);
   void send('narrow',{scenes});
  }
- const progress=(p:any)=>p.phase==='reading'?'Reading '+p.done+(p.total?' of '+p.total:'')+' parts…':p.phase==='drafting'?'Preparing scene '+(p.scenes.filter((s:any)=>s.status!=='waiting').length+1)+' of '+p.scenes.length+'…':'Writing one sample…';
+ const progress=(p:any)=>p.phase==='reading'?'Reading '+p.done+(p.total?' of '+p.total:'')+' parts…':p.phase==='drafting'?'Preparing scene '+(p.scenes.filter((s:any)=>s.status!=='waiting').length+1)+' of '+p.scenes.length+'…':p.phase==='checking'?'Rechecking '+(p.check.done+1)+(p.check.total?' of '+p.check.total:'')+' parts…':'Writing one sample…';
  onMount(()=>{
   void send();
   const timer=setInterval(async()=>{
@@ -61,6 +65,7 @@
  <button disabled={busy} on:click={()=>send('pause')}>Pause</button>
  {:else if ['paused','failed'].includes(pass.status)}
  <p role="status">{pass.status==='paused'?'Paused':pass.error}</p><button disabled={busy} on:click={()=>send('resume')}>{pass.status==='paused'?'Resume':'Retry'}</button>
+ {#if pass.phase==='checking'}<button disabled={busy} on:click={()=>send('back')}>Return to the passages</button>{/if}
  {/if}
  {#if pass.phase!=='reading'}
  <p><small>Read {pass.coverage.scenes} written {pass.coverage.scenes===1?'scene':'scenes'}. {pass.matches.length} affected.{pass.unwritten.length?' Not written yet · '+pass.unwritten.join(', ')+'.':''}</small></p>
@@ -89,13 +94,13 @@
  <p><small>Uses one model request for each scene. You review every passage before anything is saved.</small></p>
  {/if}
  {#if pass.phase==='review'}
- {#if pass.status==='saved'}<p role="status">Saved. Earlier wording is in each scene’s version history.</p>{/if}
+ {#if pass.status==='saved'}<p role="status">Saved. Earlier wording is in each scene’s version history.</p>{:else if pass.status==='restored'}<p role="status">Restored. The revised wording is in each scene’s version history.</p>{/if}
  <TheatrePassReview {pass} {busy} {send} {openCard}/>
  {/if}
  {#if pass.phase==='scope'&&pass.unverified.length}<h3>Set aside without a matching quotation</h3><ul>{#each pass.unverified as s}<li>{s.title} <small>{s.why}</small></li>{/each}</ul>{/if}
  {#if pass.phase==='scope'&&pass.excluded.length}<details><summary>{pass.excluded.length} {pass.excluded.length===1?'scene':'scenes'} not affected</summary><ul>{#each pass.excluded as s}<li>{s.title} <small>{s.why}</small></li>{/each}</ul></details>{/if}
  {/if}
- <div class="row">{#if pass.status==='saved'}<button disabled={busy} on:click={()=>send('close')}>Finish this pass</button>{:else}
+ <div class="row">{#if ['saved','restored'].includes(pass.status)}<button disabled={busy} on:click={()=>send('close')}>Finish this pass</button>{:else}
  <button disabled={busy} on:click={restart}>Change the request</button>
  <button disabled={busy} on:click={()=>send('close')}>Discard pass</button>{/if}</div>
  {/if}
