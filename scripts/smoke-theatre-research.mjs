@@ -14,6 +14,10 @@ function reply(system,prompt){
   const petra=facts.find(f=>f.text.includes('41'));
   return {matches:petra&&at>0?[{finding:petra.ref,card:label(prompt,at),quote:'Petra is 34',relation:'conflicts',why:'The ages differ.'}]:[]};
  }
+ if(system.includes('Answer the author')){
+  const at=words=>JSON.parse(prompt).findings.find(f=>f.text.includes(words)).ref;
+  return {claims:[{text:'The bearings would fail within a year.',findings:[at('brass bearings')],assumptions:[]},{text:'The clock could be silent in ten years.',findings:[at('within a decade')],assumptions:['Nobody replaces the bearings.']}],gaps:['How often the clock was oiled.']};
+ }
  return {items:items.flatMap(([quote,subject,type,basis])=>[...prompt.matchAll(new RegExp(quote,'g'))].map(m=>({text:quote,quote,subject,type,basis,source:label(prompt,m.index)})))};
 }
 const fake=createServer(async(req,res)=>{
@@ -59,6 +63,31 @@ try{
   assert.equal(await cards(),before,'Reading material changed a card');
   await panel.screenshot({path:shots+'/findings.png'});
   await p.reload();await panel.getByText('Conflicts with Petra').waitFor();
+  // Nothing can search the web, so the page says so and answers from the material.
+  await p.getByText('Ask this material a question',{exact:true}).click();
+  await panel.getByText('Web access is unavailable. Answers come only from the material you add.').waitFor();
+  await panel.getByLabel('Question',{exact:true}).fill('How long would the clock last?');
+  await click('Answer from sources');
+  const answer=panel.locator('.answer');
+  await answer.getByText('The bearings would fail within a year.').waitFor({timeout:20000});
+  await answer.getByText('Answered only from your material.').waitFor();
+  await answer.getByText('How often the clock was oiled.').waitFor();
+  await answer.getByText('1 citation').first().click();
+  await answer.getByText('Salt creeps into brass bearings within a year').first().waitFor();
+  await fits();await answer.screenshot({path:shots+'/answer.png'});
+  // The server has no tool to register here. Show the page what an authorized one would return.
+  const shown=(await api(root+'/research')).research;
+  await p.route('**/research',route=>route.request().method()==='GET'?route.fulfill({json:{access:{web:true,tool:'Test library'},research:{...shown,
+   facts:shown.facts.map(f=>({...f,quotes:[{...f.quotes[0],title:'Harbour gazette',form:'web result',url:'https://example.test/gazette'}]})),
+   answers:shown.answers.map(a=>({...a,web:{status:'used',tool:'Test library',results:1}}))}}}):route.continue());
+  await p.reload();await answer.getByText('Searched Test library · 1 result.').waitFor();
+  await answer.getByText('1 citation').first().click();
+  assert.equal(await answer.getByRole('link',{name:'Harbour gazette'}).first().getAttribute('href'),'https://example.test/gazette');
+  await p.getByText('Ask this material a question',{exact:true}).click();
+  assert.equal(await panel.getByLabel('Also search Test library. Only your question is sent.').isChecked(),false,'Searching must be a choice');
+  await p.unroute('**/research');await p.reload();await answer.waitFor();
+  assert.equal(await cards(),before,'Answering changed a card');
+  console.log('PASS cited answer, unavailable web access and simulated search result');
   console.log('PASS file and dossier, separate subjects, shared source and card conflict');
  }catch(e){await p.screenshot({path:shots+'/failure.png',fullPage:true});console.log((await p.locator('body').innerText()).slice(0,2500));throw e}
  assert.deepEqual(errors,[]);

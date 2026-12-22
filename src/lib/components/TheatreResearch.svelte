@@ -3,27 +3,31 @@
  import {api} from '$lib/api';
  import ChatAttachments from './ChatAttachments.svelte';
  import ResearchFinding from './ResearchFinding.svelte';
+ import ResearchAnswer from './ResearchAnswer.svelte';
+ import ResearchQuestion from './ResearchQuestion.svelte';
  export let novel:string;
  export let openCard:(id:string)=>void;
  let research:any=null,loaded=false,busy=false,loading=false,error='';
- let files:{name:string;data:string;mime?:string}[]=[],pasted='',from='';
+ let files:{name:string;data:string;mime?:string}[]=[],pasted='',from='',question='',web=false,access:{web:boolean;tool:string|null}={web:false,tool:null};
  const path='/novels/'+novel+'/research';
  $: working=!!research&&['queued','running'].includes(research.status);
  $: conflicts=research?research.facts.filter((f:any)=>f.matches.some((m:any)=>m.relation==='conflicts')).length:0;
- const phases:Record<string,string>={transcribing:'Reading images',reading:'Reading your material',merging:'Removing repeated facts',comparing:'Comparing with your cards'};
+ const phases:Record<string,string>={transcribing:'Reading images',reading:'Reading your material',merging:'Removing repeated facts',comparing:'Comparing with your cards',searching:'Searching for sources',answering:'Answering your question'};
  const fact=(ref:string)=>research.facts.find((f:any)=>f.ref===ref);
  async function send(action?:string,extra:object={}){
   if(busy)return false;
   busy=true;error='';
   try{
    const result=await api(path,action?'POST':'GET',action&&{branch:'main',action,...(action==='start'?{}:{id:research.id,rev:research.rev}),...extra});
-   research=result.research;loaded=true;
+   research=result.research;if(result.access)access=result.access;loaded=true;
    return true;
   }catch(e){error=(e as Error).message;return false}
   finally{busy=false}
  }
+ const asking=()=>question.trim()?{question,web:web&&access.web}:{};
+ async function askAgain(){if(await send('ask',asking())){question='';web=false}}
  async function start(){
-  if(await send('start',{files:files.map(({name,data})=>({name,data})),pasted:pasted.trim()?[{name:from,text:pasted}]:[]})){files=[];pasted=from=''}
+  if(await send('start',{files:files.map(({name,data})=>({name,data})),pasted:pasted.trim()?[{name:from,text:pasted}]:[],...asking()})){files=[];pasted=from=question='';web=false}
  }
  onMount(()=>{
   void send();
@@ -44,12 +48,13 @@
  <ChatAttachments bind:files bind:loading disabled={busy} onError={message=>error=message}/>
  <label>Paste a dossier<textarea rows="5" bind:value={pasted}></textarea></label>
  {#if pasted.trim()}<label>Where is it from?<input bind:value={from} placeholder="Harbour museum letter, 1911"/></label>{/if}
- <button class="primary" disabled={busy||loading||(!files.length&&!pasted.trim())} on:click={start}>Read this material</button>
+ <ResearchQuestion bind:question bind:web {access} label="Question to answer, if you have one"/>
+ <button class="primary" disabled={busy||loading||(!files.length&&!pasted.trim()&&!(question.trim()&&web&&access.web))} on:click={start}>{files.length||pasted.trim()||!web?'Read this material':'Look this up'}</button>
  </details>
  {:else}<button on:click={()=>send()}>Try again</button>{/if}
  {:else}
  <b>✦　Research</b>
- <p><small>{research.sources.map((s:any)=>s.title+' · '+s.form).join(' / ')}</small></p>
+ <p><small>{research.sources.map((s:any)=>s.title+' · '+s.form).join(' / ')||research.question||''}</small></p>
  {#if research.sources.some((s:any)=>s.form==='text read from an image')}<p><small>The Co-writer transcribed the images. Check those quotations against the originals.</small></p>{/if}
  {#if working}<p role="status">{phases[research.phase]||'Starting'}{research.total?' · '+research.done+' of '+research.total:''}… You can keep writing.</p>
  <button disabled={busy} on:click={()=>send('pause')}>Pause</button>
@@ -57,6 +62,10 @@
  <p role="status">{research.status==='paused'?'Paused':research.error}</p><button disabled={busy} on:click={()=>send('resume')}>{research.status==='paused'?'Resume':'Retry'}</button>
  {:else}
  <p>{research.facts.length} {research.facts.length===1?'finding':'findings'} about {research.subjects.length} {research.subjects.length===1?'subject':'subjects'}{conflicts?' · '+conflicts+' in conflict with your cards':''}</p>
+ {#each [...research.answers].reverse() as answer}<ResearchAnswer {answer} {fact}/>{/each}
+ <details><summary>Ask this material a question</summary>
+ <ResearchQuestion bind:question bind:web {access} label="Question"/>
+ <button disabled={busy||!question.trim()} on:click={askAgain}>Answer from sources</button></details>
  {#each research.subjects as subject}
  <section>
  <h3>{subject.name} <small>{subject.type}</small></h3>
