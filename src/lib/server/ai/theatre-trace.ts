@@ -60,7 +60,7 @@ export function readBook(novel:string,card:string,working?:string):Source[]{
  return sources.map((s,i)=>({...s,ref:'B'+(i+1)}));
 }
 /** Request-sized parts. Long texts overlap, so a sentence on a boundary stays quotable. */
-export function chunks(sources:Source[],size:number){
+export function chunks(sources:Pick<Source,'ref'|'form'|'order'|'title'|'text'>[],size:number){
  const parts:string[]=[],overlap=300;
  let current='';
  for(const s of sources){

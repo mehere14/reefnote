@@ -4,6 +4,7 @@ import {trace} from '$lib/server/ai/theatre-trace';
 import {compare} from '$lib/server/ai/theatre-compare';
 import {cardOverlap} from '$lib/server/ai/theatre-overlap';
 import {pass} from '$lib/server/ai/theatre-pass';
+import {research} from '$lib/server/ai/theatre-research';
 import {theatreBatch} from '$lib/server/ai/theatre-batch';
 import {confirmChanges,retarget} from '$lib/server/ai/theatre-approval';
 import {objective} from '$lib/server/ai/theatre-objectives';
@@ -34,6 +35,7 @@ if(kind==='novels'){
  if(id&&action==='compare'&&['GET','POST'].includes(method))return compare(id,url.searchParams.get('scene'),method==='POST'?await body():undefined);
  if(id&&action==='card-overlap'&&method==='POST')return await cardOverlap(id,await body(),request.signal);
  if(id&&action==='pass'&&['GET','POST'].includes(method))return pass(id,method==='POST'?await body():undefined);
+ if(id&&action==='research'&&['GET','POST'].includes(method))return research(id,method==='POST'?await body():undefined);
  if(id&&action==='theatre-batch'&&method==='POST')return theatreBatch(id,await body());
  if(id&&action==='retarget'&&method==='POST')return retarget(id,await body());
  if(id&&action==='confirm-changes'&&method==='POST')return confirmChanges(id,await body());

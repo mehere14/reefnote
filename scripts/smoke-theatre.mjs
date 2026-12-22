@@ -13,6 +13,7 @@ await p.route('**/api/**',async r=>{
  else if(u.endsWith('/trace'))json={trace:null}
  else if(u.endsWith('/compare'))json={comparison:null}
  else if(u.endsWith('/pass'))json={pass:null}
+ else if(u.endsWith('/research'))json={research:null,access:{web:false,tool:null}}
  else if(u.endsWith('/plot-outline'))json={outline:null}
  else if(u.endsWith('/links'))json={link:{id:'l'}}
  else if(u.endsWith('/cards'))json=[{id:'ch',type:'chapter',title:'Tide'},{id:'s',parent_id:'ch',title:'Test scene',type:'scene'},{id:'h',title:'Bellwater pilots',type:'group'}]
