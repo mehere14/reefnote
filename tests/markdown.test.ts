@@ -46,3 +46,11 @@ describe('chat Markdown', () => {
   expect(renderMarkdown('')).toBe('');
  });
 });
+
+it('never loads an image named in a reply, because its address could carry story text away',()=>{
+ for(const interactive of [true,false])for(const text of ['![the <tower>](https://example.com/x.png?d=secret)','![the <tower>][1]\n\n[1]: https://example.com/x.png?d=secret','[![the <tower>](//example.com/x.png?d=secret)](https://example.com)']){
+  const html=renderMarkdown(text,interactive);
+  expect(html).not.toContain('<img');expect(html).not.toContain('secret');
+  expect(html).toContain('[Image: the &lt;tower&gt;]');
+ }
+});

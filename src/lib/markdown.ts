@@ -18,6 +18,8 @@ for (const markdown of [parser, previewParser]) {
   state.pos += match[0].length;
   return true;
  });
+ // The browser would fetch an image at once, and its address could carry story text to another site.
+ markdown.renderer.rules.image = (tokens, i) => markdown.utils.escapeHtml('[Image: ' + (tokens[i].content || 'no description') + ']');
 }
 // Card previews sit inside a button; links must not add nested controls.
 previewParser.renderer.rules.link_open = () => '<span>';
