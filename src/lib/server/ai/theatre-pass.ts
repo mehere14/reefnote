@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {ulid} from 'ulid';
 import db from '../db';
-import {CoreError,getNovel} from '../core';
+import {CoreError,getNovel,saveProse} from '../core';
 import {MEMBERSHIP_LABEL} from '../../groups';
 import {assemble} from './context';
 import {createProvider,draftOutput,providerError,type Config} from './providers';
@@ -10,7 +10,7 @@ import {getConfig} from './settings';
 import {getPrompt} from './prompts';
 import {ask,backgroundReading,flat} from './theatre-reading';
 import {chunks,readBook,type Source} from './theatre-trace';
-import {editsSchema,locate,type Draft} from './theatre-edits';
+import {applyEdits,breaksProtection,changesFact,checkEdits,editsSchema,occurrences,type Blocked,type Draft,type Placed} from './theatre-edits';
 import {tokens} from './tokens';
 
 /** One change carried through every scene it affects. The author narrows the scope before anything is drafted. */
@@ -25,10 +25,14 @@ const verdicts=z.object({scenes:z.array(z.object({source:ref,affected:z.boolean(
 type Passage={quote:string;why:string};
 type Scene={scene:string;title:string;order:number};
 type Read=Scene&{passages:Passage[];why:string;loose:string[]};
+type Edit=Placed&{ref:string;decision:'pending'|'accepted'|'excluded';revised:boolean};
+/** `rev` is the prose revision these edits were prepared for. */
+type Work=Scene&{status:'waiting'|'ready'|'failed';rev:number;edits:Edit[];blocked:Blocked[];error?:string};
 type State={
- change:string;card:string|null;title:string;about:string;note:string;phase:'reading'|'sample'|'scope';
+ change:string;card:string|null;title:string;about:string;note:string;phase:'reading'|'sample'|'scope'|'drafting'|'review';
  chunk:number;done:number;total:number;coverage:{scenes:number};unwritten:string[];
  read:Record<string,Read>;matches:(Scene&{passages:Passage[]})[];excluded:(Scene&{why:string})[];unverified:(Scene&{why:string})[];selected:string[];
+ protect:string[];keepDialogue:boolean;scenes:Work[];left:string[];count:number;
  sampleScene?:string;sample?:Draft&{scene:string;title:string};error?:string};
 type Row={id:string;novel_id:string;rev:number;status:string;state:string;book:string};
 
@@ -109,15 +113,44 @@ async function sample(row:Row,state:State,c:Config,signal:AbortSignal){
  const passages=match.passages.filter(p=>flat(current).includes(flat(p.quote)));
  if(!passages.length)throw new CoreError(409,'The passage in “'+match.title+'” has changed. Choose another scene for the sample.');
  const edits=await propose(row.novel_id,match.scene,current,evidence(passages.slice(0,1))+'\nShow the author one sample. Return a single edit for this passage.',state,c,signal);
- for(const edit of edits){
-  const at=locate(current,edit.find);
-  if('start' in at){state.sample={...edit,find:current.slice(at.start,at.end),scene:match.scene,title:match.title};state.phase='scope';return false}
+ const {edits:[edit]}=checkEdits(current,edits,{protect:[],keepDialogue:false,names:names(row.novel_id)});
+ if(!edit)throw new CoreError(422,'The sample did not match the scene’s wording. Try again.');
+ state.sample={find:edit.find,replace:edit.replace,kind:edit.kind,why:edit.why,scene:match.scene,title:match.title};
+ state.phase='scope';
+ return false;
+}
+/** Names whose appearance in a passage changes who or what it is about. */
+function names(novel:string){
+ const cards=db.prepare("SELECT type,title,aliases FROM cards WHERE novel_id=? AND type IN ('character','group','setting','object')").all(novel) as any[];
+ return [...new Set(cards.flatMap(c=>[c.title,...JSON.parse(c.aliases||'[]'),...(c.type==='character'?c.title.split(/\s+/).filter((w:string)=>w.length>2):[])]).filter((n:string)=>n.trim()))] as string[];
+}
+/** One scene per step. A failure stays with its scene, so finished scenes are never generated again. */
+async function prepare(row:Row,state:State,c:Config,signal:AbortSignal){
+ const work=state.scenes.find(s=>s.status==='waiting');
+ if(work){
+  try{
+   const saved=prose(work.scene);
+   if(!saved?.text.trim())throw new CoreError(409,'This scene no longer has any prose.');
+   const now=flat(saved.text),match=state.matches.find(m=>m.scene===work.scene)!,example=state.sample;
+   const request=evidence(match.passages.filter(p=>now.includes(flat(p.quote))))
+    +(example?'\nThe author approved this example.\nBefore: '+example.find+'\nAfter: '+example.replace:'')
+    +(state.protect.length?'\nKeep these passages word for word:\n'+state.protect.join('\n'):'')+(state.keepDialogue?'\nKeep all quoted dialogue word for word.':'');
+   const drafts=await propose(row.novel_id,work.scene,saved.text,request,state,c,signal);
+   // The approved sample stays as the author saw it.
+   if(example?.scene===work.scene&&occurrences(saved.text,example.find).length===1)drafts.unshift(example);
+   const {edits,blocked}=checkEdits(saved.text,drafts,{protect:state.protect,keepDialogue:state.keepDialogue,names:names(row.novel_id)});
+   Object.assign(work,{status:'ready',rev:saved.rev,blocked,edits:edits.map(e=>({...e,ref:'E'+(++state.count),decision:'pending',revised:false}))});
+  }catch(error){
+   Object.assign(work,{status:'failed',error:error instanceof CoreError?error.message:'The Co-writer could not finish this scene.'});
+  }
  }
- throw new CoreError(422,'The sample did not match the scene’s wording. Try again.');
+ if(state.scenes.some(s=>s.status==='waiting'))return true;
+ state.phase='review';
+ return false;
 }
 async function step(row:Row,state:State,signal:AbortSignal){
  const c=config();
- return state.phase==='reading'?read(row,state,c,signal):sample(row,state,c,signal);
+ return state.phase==='reading'?read(row,state,c,signal):state.phase==='drafting'?prepare(row,state,c,signal):sample(row,state,c,signal);
 }
 const job=backgroundReading<State,Row>('pass','theatre_passes',step);
 export const runPass=job.run,recoverPasses=job.recover;
@@ -134,10 +167,53 @@ const command=z.discriminatedUnion('action',[
  z.object({branch:z.literal('main'),action:z.literal('start'),change:text,card:ref.optional()}).strict(),
  change.extend({action:z.literal('sample'),scene:ref,note:z.string().trim().max(3000).default('')}),
  change.extend({action:z.literal('narrow'),scenes:z.array(ref).min(1).max(400)}),
+ change.extend({action:z.literal('approve'),protect:z.string().max(20000).default(''),keepDialogue:z.boolean().default(false)}),
+ change.extend({action:z.literal('decide'),edits:z.array(ref).min(1).max(5000),decision:z.enum(['pending','accepted','excluded'])}),
+ change.extend({action:z.literal('revise'),edit:ref,text:z.string().trim().min(1).max(20000)}),
+ change.extend({action:z.literal('retry'),scene:ref}),change.extend({action:z.literal('leave'),scene:ref}),
+ change.extend({action:z.literal('save'),confirmed:z.literal(true)}),
  change.extend({action:z.literal('pause')}),change.extend({action:z.literal('resume')}),change.extend({action:z.literal('close')})
 ]);
 function update(row:Row,status:string,state:State,book=row.book){
  if(!db.prepare('UPDATE theatre_passes SET status=?,state=?,book=?,updated=?,rev=rev+1 WHERE id=? AND rev=? AND status=?').run(status,JSON.stringify(state),book,Date.now(),row.id,row.rev,row.status).changes)throw new CoreError(409,'The pass changed. Reload it.');
+}
+/** Changes to a prepared pass. None of these reach the book. */
+function review(novel:string,state:State,op:Extract<z.infer<typeof command>,{action:'decide'|'revise'|'retry'|'leave'}>){
+ if(op.action==='retry'||op.action==='leave'){
+  const work=state.scenes.find(s=>s.scene===op.scene);
+  if(!work)throw new CoreError(404,'Scene not found in this pass.');
+  if(op.action==='leave'){state.scenes=state.scenes.filter(s=>s!==work);state.left.push(work.title);return}
+  delete work.error;
+  Object.assign(work,{status:'waiting',edits:[],blocked:[]});
+  state.phase='drafting';
+  return;
+ }
+ const refs=op.action==='decide'?op.edits:[op.edit],all=state.scenes.flatMap(s=>s.edits);
+ if(refs.some(r=>!all.some(e=>e.ref===r)))throw new CoreError(404,'Passage not found in this pass.');
+ if(op.action==='decide'){for(const e of all)if(refs.includes(e.ref))e.decision=op.decision;return}
+ const work=state.scenes.find(s=>s.edits.some(e=>e.ref===op.edit))!,edit=work.edits.find(e=>e.ref===op.edit)!;
+ const next={...edit,start:0,end:edit.find.length,replace:op.text};
+ if(breaksProtection(edit.find,applyEdits(edit.find,[next]),state))throw new CoreError(409,'This wording changes protected text. Restore it first.');
+ const relabeled=edit.kind==='style'&&changesFact(edit.find,op.text,names(novel));
+ Object.assign(edit,{replace:op.text,decision:'accepted',revised:true,...(relabeled?{kind:'fact',relabeled}:{})});
+}
+/** Every accepted passage in one transaction, through the versioned prose path. */
+function save(row:Row,state:State){
+ if(state.scenes.some(s=>s.status!=='ready'))throw new CoreError(409,'Retry the unfinished scenes or leave them out first.');
+ if(state.scenes.some(s=>s.edits.some(e=>e.decision==='pending')))throw new CoreError(409,'Accept or leave out every passage first.');
+ const accepted=state.scenes.map(s=>({...s,edits:s.edits.filter(e=>e.decision==='accepted')})).filter(s=>s.edits.length);
+ if(!accepted.length)throw new CoreError(409,'Accept at least one passage first.');
+ db.transaction(()=>{
+  const changed=accepted.filter(s=>prose(s.scene)?.rev!==s.rev);
+  if(changed.length)throw new CoreError(409,'Changed since this pass was prepared · '+changed.map(s=>s.title).join(', ')+'. Nothing was saved. Prepare a fresh review.');
+  for(const s of accepted){
+   const before=prose(s.scene)!.text,after=applyEdits(before,s.edits);
+   if(breaksProtection(before,after,state))throw new CoreError(409,'The accepted passages in “'+s.title+'” change protected text. Nothing was saved.');
+   saveProse(s.scene,{text:after,baseRev:s.rev},{source:'suggestion',note:'Revised with other scenes in Theatre'});
+   if(prose(s.scene)?.text!==after)throw new CoreError(500,'Could not verify “'+s.title+'”. Nothing was saved.');
+  }
+  update(row,'saved',state);
+ }).immediate();
 }
 export function pass(novel:string,input?:unknown):Response{
  getNovel(novel);
@@ -152,6 +228,7 @@ export function pass(novel:string,input?:unknown):Response{
   const base={change:op.change,card:op.card||null,...about};
   const state:State={...base,note:'',phase:'reading',done:0,total:0,read:{},matches:[],excluded:[],unverified:[],selected:[],coverage:{scenes:book.length},
    unwritten:all.filter(s=>s.order&&!written.has(s.card)).map(s=>s.title),
+   protect:[],keepDialogue:false,scenes:[],left:[],count:0,
    chunk:Math.max(1000,Math.min(60000,Math.floor(contextBudget(c)*3.6-getPrompt('preamble').length-readingPrompt.length-changeText(base).length-200)))};
   const id=ulid();
   db.prepare("INSERT INTO theatre_passes(id,novel_id,branch,rev,status,state,book,updated) VALUES(?,?,'main',1,'queued',?,?,?)").run(id,novel,JSON.stringify(state),JSON.stringify(book),Date.now());
@@ -160,10 +237,10 @@ export function pass(novel:string,input?:unknown):Response{
  }
  if(!current||current.id!==op.id||current.rev!==op.rev||current.status==='closed')throw new CoreError(409,'The pass changed. Reload it.');
  const state:State=JSON.parse(current.state);
- const allowed:Record<string,string[]>={sample:['ready','failed'],narrow:['ready'],resume:['paused','failed'],pause:['queued','running'],close:['queued','running','paused','failed','ready']};
+ const allowed:Record<string,string[]>={sample:['ready','failed'],narrow:['ready'],approve:['ready'],decide:['ready'],revise:['ready'],retry:['ready'],leave:['ready'],save:['ready'],resume:['paused','failed'],pause:['queued','running'],close:['queued','running','paused','failed','ready','saved']};
  if(!allowed[op.action].includes(current.status))throw new CoreError(409,'The pass has moved on.');
  if(op.action==='sample'){
-  if(state.phase==='reading'||!state.matches.some(m=>m.scene===op.scene))throw new CoreError(409,'Choose one of the affected scenes.');
+  if(!['sample','scope'].includes(state.phase)||!state.matches.some(m=>m.scene===op.scene))throw new CoreError(409,'Choose one of the affected scenes.');
   delete state.error;
   Object.assign(state,{phase:'sample',sampleScene:op.scene,note:op.note});
  }
@@ -172,6 +249,20 @@ export function pass(novel:string,input?:unknown):Response{
   state.selected=state.matches.map(m=>m.scene).filter(id=>op.scenes.includes(id));
   update(current,'ready',state);
   return pass(novel);
+ }
+ if(op.action==='approve'){
+  if(state.phase!=='scope'||!state.selected.length)throw new CoreError(409,'Choose the affected scenes first.');
+  const chosen=state.matches.filter(m=>state.selected.includes(m.scene)),texts=chosen.map(m=>prose(m.scene)?.text||'');
+  state.protect=op.protect.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const absent=state.protect.filter(line=>!texts.some(t=>occurrences(t,line).length));
+  if(absent.length)throw new CoreError(400,'Not found in the chosen scenes · '+absent.join(' · ')+'. Copy protected lines exactly.');
+  Object.assign(state,{keepDialogue:op.keepDialogue,phase:'drafting',scenes:chosen.map(({scene,title,order})=>({scene,title,order,status:'waiting',rev:0,edits:[],blocked:[]}))});
+ }
+ if(['decide','revise','retry','leave','save'].includes(op.action)&&state.phase!=='review')throw new CoreError(409,'Prepare the scenes first.');
+ if(op.action==='save'){save(current,state);return pass(novel)}
+ if(op.action==='decide'||op.action==='revise'||op.action==='retry'||op.action==='leave'){
+  review(novel,state,op);
+  if(op.action!=='retry'){update(current,'ready',state);return pass(novel)}
  }
  // A closed pass keeps no private copy of the manuscript.
  if(op.action==='close')db.prepare("UPDATE theatre_passes SET status='closed',state='{}',book='',updated=?,rev=rev+1 WHERE id=?").run(Date.now(),current.id);

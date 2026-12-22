@@ -59,6 +59,12 @@
   const section=c.type==='group'||c.type==='character'?'characters':c.type==='style'?'styles':'chapters';
   window.open('/n/'+novel+'/'+section+'/'+c.id,'_blank','noopener')
  }
+ /** Show prose another panel saved. A working draft keeps its old revision, so saving it is still refused. */
+ async function refreshSaved(changed:string[]){
+  if(!scene||working||!changed.includes(scene))return;
+  const id=scene,data=await api('/cards/'+id+'/prose?limit=100000000');
+  if(scene===id){prose=data.text;rev=data.rev;undo=null}
+ }
  async function linkCards(){
   busy='Linking cards…';
   await api('/links','POST',{fromId:linkFrom,toId:linkTo,label:relation.trim()});
@@ -848,7 +854,7 @@
  {#key scene}<TheatreMemory {novel} {scene} message={last?.id||''} {cardName}/>{/key}
  <TheatreOutline {novel} onapplied={async()=>{cards=await api(path+'/cards')}}/>
  <TheatreTrace {novel} {cards} {scene} onexplore={text=>{question=text;void tick().then(()=>{const box=pane.querySelector<HTMLTextAreaElement>('.theatre-input textarea');box?.scrollIntoView({block:'center'});box?.focus()})}} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}} onprepared={p=>{suggestions=[...suggestions.filter(x=>x.id!==p.id),p];selected=[p.id];interpretations=[];decision='';show('review')}}/>
- <TheatrePass {novel} {cards} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}}/>
+ <TheatrePass {novel} {cards} onsaved={refreshSaved} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}}/>
  {/if}
  {#if linkEditor}
  <section class="linker">

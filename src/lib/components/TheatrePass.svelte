@@ -1,12 +1,15 @@
 <script lang="ts">
  import {onMount} from 'svelte';
  import {api} from '$lib/api';
+ import TheatrePassReview from './TheatrePassReview.svelte';
  import {wordDiff} from '$lib/subplot-diff';
  import type {Card} from '$lib/theatre';
  export let novel:string;
  export let cards:Card[];
  export let openCard:(id:string)=>void;
- let pass:any=null,loaded=false,busy=false,error='',change='',card='',note='',starting=false;
+ /** Called with the scenes whose saved prose changed. */
+ export let onsaved:(scenes:string[])=>void;
+ let pass:any=null,loaded=false,busy=false,error='',change='',card='',note='',protect='',keepDialogue=false,starting=false;
  const path='/novels/'+novel+'/pass';
  $: working=!!pass&&['queued','running'].includes(pass.status);
  $: subjects=cards.filter(c=>!['chapter','scene','beat'].includes(c.type));
@@ -16,6 +19,7 @@
   try{
    pass=(await api(path,action?'POST':'GET',action&&{branch:'main',action,...(action==='start'?{}:{id:pass.id,rev:pass.rev}),...extra})).pass;
    loaded=true;
+   if(action==='save')onsaved(pass.scenes.map((s:any)=>s.scene));
   }catch(e){error=(e as Error).message}
   finally{busy=false}
  }
@@ -28,7 +32,7 @@
   const scenes=on?[...pass.selected,scene]:pass.selected.filter((id:string)=>id!==scene);
   void send('narrow',{scenes});
  }
- const progress=(p:any)=>p.phase==='reading'?'Reading '+p.done+(p.total?' of '+p.total:'')+' parts…':'Writing one sample…';
+ const progress=(p:any)=>p.phase==='reading'?'Reading '+p.done+(p.total?' of '+p.total:'')+' parts…':p.phase==='drafting'?'Preparing scene '+(p.scenes.filter((s:any)=>s.status!=='waiting').length+1)+' of '+p.scenes.length+'…':'Writing one sample…';
  onMount(()=>{
   void send();
   const timer=setInterval(async()=>{
@@ -77,11 +81,23 @@
  {#if m.scene!==pass.sample?.scene}<button disabled={busy} on:click={()=>send('sample',{scene:m.scene,note})}>Sample this scene instead</button>{/if}</div></section>
  {/each}
  {/if}
- {#if pass.unverified.length}<h3>Set aside without a matching quotation</h3><ul>{#each pass.unverified as s}<li>{s.title} <small>{s.why}</small></li>{/each}</ul>{/if}
- {#if pass.excluded.length}<details><summary>{pass.excluded.length} {pass.excluded.length===1?'scene':'scenes'} not affected</summary><ul>{#each pass.excluded as s}<li>{s.title} <small>{s.why}</small></li>{/each}</ul></details>{/if}
+ {#if pass.phase==='scope'&&!working&&pass.selected.length}
+ <h3>Prepare the chosen scenes</h3>
+ <label>Protected passages, one per line<textarea rows="3" bind:value={protect} placeholder="Copy any wording that must stay exactly as it is."></textarea></label>
+ <label class="check"><input type="checkbox" bind:checked={keepDialogue}/>Keep all quoted dialogue</label>
+ <button class="primary" disabled={busy||pass.status!=='ready'} on:click={()=>send('approve',{protect,keepDialogue})}>Prepare {pass.selected.length} {pass.selected.length===1?'scene':'scenes'}</button>
+ <p><small>Uses one model request for each scene. You review every passage before anything is saved.</small></p>
  {/if}
- <div class="row"><button disabled={busy} on:click={restart}>Change the request</button>
- <button disabled={busy} on:click={()=>send('close')}>Discard pass</button></div>
+ {#if pass.phase==='review'}
+ {#if pass.status==='saved'}<p role="status">Saved. Earlier wording is in each scene’s version history.</p>{/if}
+ <TheatrePassReview {pass} {busy} {send} {openCard}/>
+ {/if}
+ {#if pass.phase==='scope'&&pass.unverified.length}<h3>Set aside without a matching quotation</h3><ul>{#each pass.unverified as s}<li>{s.title} <small>{s.why}</small></li>{/each}</ul>{/if}
+ {#if pass.phase==='scope'&&pass.excluded.length}<details><summary>{pass.excluded.length} {pass.excluded.length===1?'scene':'scenes'} not affected</summary><ul>{#each pass.excluded as s}<li>{s.title} <small>{s.why}</small></li>{/each}</ul></details>{/if}
+ {/if}
+ <div class="row">{#if pass.status==='saved'}<button disabled={busy} on:click={()=>send('close')}>Finish this pass</button>{:else}
+ <button disabled={busy} on:click={restart}>Change the request</button>
+ <button disabled={busy} on:click={()=>send('close')}>Discard pass</button>{/if}</div>
  {/if}
 </section>
 {/if}

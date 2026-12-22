@@ -169,3 +169,152 @@ it('DT-31 • keeps the author’s narrowed scope without drafting anything',asy
  expect((await get()).selected).toEqual([all[0],all[5]]);
  expect(sent).toHaveLength(count);
 });
+
+/** Start a pass, narrow it and prepare the chosen scenes. */
+async function prepared(book:Awaited<ReturnType<typeof salt>>,titles:string[],extra:object={}){
+ await book.start();
+ await book.act('narrow',{scenes:titles.map(t=>book.scenes[t])});
+ const r=await book.act('approve',extra);
+ expect(r.status,JSON.stringify(r.body)).toBe(200);
+ return book.finish();
+}
+const scene=(p:any,title:string)=>p.scenes.find((s:any)=>s.title===title);
+const every=(p:any)=>p.scenes.flatMap((s:any)=>s.edits.map((e:any)=>e.ref));
+const drafts=()=>sent.filter(s=>!isReading(s.system)).map(s=>target(s.prompt));
+
+it('DT-32 • prepares only the selected scenes and saves nothing until passages are accepted',async()=>{
+ const s=await salt(),before=s.book();
+ savePrompt('flow.draft','Custom drafting voice.');
+ model(cooperative);
+ let p=await prepared(s,['Low water','Salt stairs','Second bell']);
+ expect(p).toMatchObject({status:'ready',phase:'review'});
+ expect(p.scenes.map((x:any)=>[x.title,x.status,x.edits.length])).toEqual([['Low water','ready',1],['Salt stairs','ready',1],['Second bell','ready',1]]);
+ // One sample, then one request for each selected scene.
+ expect(drafts()).toEqual([story[0][1],story[0][1],story[2][1],story[5][1]]);
+ expect(sent.at(-1)!.system).toContain('Custom drafting voice.');
+ // The approved sample guides the other scenes.
+ expect(sent.at(-1)!.prompt).toContain(revised(quoted[0][1]));
+ expect(s.book()).toBe(before);
+ const [a,b,c]=every(p);
+ // Every passage needs a decision. Silence is not approval.
+ expect((await s.act('save',{confirmed:true})).status).toBe(409);
+ await s.act('decide',{edits:[a,b],decision:'accepted'});
+ expect((await s.act('revise',{edit:b,text:'Nerin asked for a bucket of brine.'})).status).toBe(200);
+ await s.act('decide',{edits:[c],decision:'excluded'});
+ expect(s.book()).toBe(before);
+ expect((await s.act('save')).status).toBe(400);
+ const saved=await s.act('save',{confirmed:true});
+ expect(saved.status,JSON.stringify(saved.body)).toBe(200);
+ p=saved.body.pass;
+ expect(p.status).toBe('saved');
+ expect((await s.read('Low water')).text).toBe(revised(quoted[0][1])+' The clock read four.');
+ expect((await s.read('Salt stairs')).text).toBe('Nerin asked for a bucket of brine. The stairs were wet.');
+ expect((await s.read('Second bell')).text).toBe(story[5][1]);
+ // The previous prose stays in the scene’s history, even right after another save.
+ expect(db.prepare("SELECT count(*) FROM versions WHERE card_id=? AND source='suggestion'").pluck().get(s.scenes['Low water'])).toBe(1);
+ expect(db.prepare("SELECT count(*) FROM versions WHERE card_id=? AND source='suggestion'").pluck().get(s.scenes['Second bell'])).toBe(0);
+});
+
+it('DT-32 • checks protected text and dialogue in code',async()=>{
+ const s=await salt();
+ model((prompt,system)=>{
+  if(isReading(system))return reading(prompt);
+  if(target(prompt)===story[1][1])return {edits:[
+   {find:'Petra found him curled in the nets, eyes shut.',replace:'Petra found him upright in the nets, eyes open.',kind:'fact',why:'He does not sleep.'},
+   {find:'“Leave the lamp,” she said.',replace:'“Take the lamp,” she said.',kind:'style',why:'Sharper.'}]};
+  if(target(prompt)===story[0][1]&&!prompt.includes('Return a single edit'))return {edits:[{find:story[0][1],replace:'Nerin stood in the brine. The clock read five.',kind:'fact',why:'One edit across a protected line.'},...editing(prompt).edits]};
+  if(target(prompt)===story[6][1])return {edits:[{find:quoted[6][1],replace:'“I saw nothing. I was asleep,” said Nerin, still dripping.',kind:'style',why:''}]};
+  return editing(prompt);
+ });
+ await s.start();
+ await s.act('narrow',{scenes:[s.scenes['Low water'],s.scenes['The net loft'],s.scenes['The witness']]});
+ // A line that is not in the selected scenes protects nothing, so the author hears about it.
+ const typo=await s.act('approve',{protect:'The clock read nine.'});
+ expect(typo.status).toBe(400);
+ expect(typo.body.error).toContain('The clock read nine.');
+ expect((await s.act('approve',{protect:'The clock read four.',keepDialogue:true})).status).toBe(200);
+ const p=await s.finish();
+ expect(sent.at(-1)!.prompt).toContain('The clock read four.');
+ // An edit that would break the protected line or the dialogue is shown apart and cannot be accepted.
+ expect(scene(p,'Low water')).toMatchObject({edits:[{find:quoted[0][1]}],blocked:[{reason:'Changes protected text'}]});
+ expect(scene(p,'The net loft')).toMatchObject({edits:[{kind:'fact'}],blocked:[{reason:'Changes protected text'}]});
+ // The author’s own wording gets the same check.
+ const quote=scene(p,'The witness').edits[0].ref;
+ expect((await s.act('revise',{edit:quote,text:'  '})).status).toBe(400);
+ expect((await s.act('revise',{edit:quote,text:'Nerin said nothing.'})).status).toBe(409);
+ expect(scene(await s.get(),'The witness').edits[0].decision).toBe('pending');
+});
+
+it('DT-32 • keeps style edits apart from factual corrections',async()=>{
+ const s=await salt();
+ model((prompt,system)=>{
+  if(isReading(system))return reading(prompt);
+  if(target(prompt)!==story[0][1])return editing(prompt);
+  return {edits:[
+   {find:'Nerin slept until the bell rang.',replace:'Nerin slept on till the bell.',kind:'style',why:'Plainer.'},
+   {find:'The clock read four.',replace:'The clock read five.',kind:'style',why:'Smoother.'}]};
+ });
+ const p=await prepared(s,['Low water','Second bell']);
+ // A change of number is a correction, whatever the model calls it.
+ expect(scene(p,'Low water').edits).toMatchObject([{kind:'style',relabeled:false},{kind:'fact',relabeled:true}]);
+ expect(scene(p,'Second bell').edits).toMatchObject([{kind:'fact',relabeled:false}]);
+});
+
+it('DT-32 • sets aside replacements it cannot place in the scene',async()=>{
+ const s=await salt();
+ model((prompt,system)=>{
+  if(isReading(system))return reading(prompt);
+  if(target(prompt)!==story[2][1])return editing(prompt);
+  return {edits:[
+   {find:'Nerin yawned and asked for a blanket.',replace:'Nerin asked for brine.',kind:'fact',why:''},
+   {find:'asked for a blanket. The stairs were wet.',replace:'asked for brine. The stairs were wet.',kind:'fact',why:''},
+   {find:'Nerin snored.',replace:'Nerin stood.',kind:'fact',why:''},
+   {find:'e',replace:'E',kind:'style',why:''}]};
+ });
+ const p=await prepared(s,['Salt stairs']);
+ expect(scene(p,'Salt stairs').edits).toHaveLength(1);
+ expect(scene(p,'Salt stairs').blocked.map((b:any)=>b.reason)).toEqual(['Overlaps another passage','Not found in the scene','Appears more than once in the scene']);
+});
+
+it('DT-32 • refuses cut-off output and retries one failed scene without repeating the others',async()=>{
+ const s=await salt();
+ let cut=true;
+ model((prompt,system)=>{
+  if(isReading(system))return reading(prompt);
+  // Complete JSON, but the provider reports that it hit its limit.
+  if(cut&&target(prompt)===story[2][1])return {cut:JSON.stringify(editing(prompt))};
+  return editing(prompt);
+ });
+ let p=await prepared(s,['Low water','Salt stairs','Second bell']);
+ expect(p.status).toBe('ready');
+ expect(p.scenes.map((x:any)=>x.status)).toEqual(['ready','failed','ready']);
+ expect(scene(p,'Salt stairs')).toMatchObject({edits:[],error:expect.stringContaining('output limit')});
+ const [a,c]=every(p);
+ await s.act('decide',{edits:[a],decision:'accepted'});
+ await s.act('decide',{edits:[c],decision:'excluded'});
+ // An unfinished scene is not skipped silently.
+ expect((await s.act('save',{confirmed:true})).status).toBe(409);
+ const count=sent.length;
+ cut=false;
+ expect((await s.act('retry',{scene:s.scenes['Salt stairs']})).status).toBe(200);
+ p=await s.finish();
+ expect(sent.slice(count).map(x=>target(x.prompt))).toEqual([story[2][1]]);
+ expect(p.scenes.map((x:any)=>x.edits.map((e:any)=>e.decision))).toEqual([['accepted'],['pending'],['excluded']]);
+ // Or the author leaves the scene out.
+ expect((await s.act('leave',{scene:s.scenes['Salt stairs']})).status).toBe(200);
+ expect((await s.act('save',{confirmed:true})).status).toBe(200);
+ expect((await s.read('Salt stairs')).text).toBe(story[2][1]);
+});
+
+it('DT-32 • writes every accepted scene or none of them',async()=>{
+ const s=await salt();
+ model(cooperative);
+ const p=await prepared(s,['Low water','Second bell']);
+ await s.act('decide',{edits:every(p),decision:'accepted'});
+ db.exec(`CREATE TEMP TRIGGER fail_second BEFORE UPDATE ON scene_prose WHEN OLD.scene_id='${s.scenes['Second bell']}' BEGIN SELECT RAISE(ABORT,'disk full'); END`);
+ const before=s.book();
+ try{expect((await s.act('save',{confirmed:true})).status).toBeGreaterThanOrEqual(400)}finally{db.exec('DROP TRIGGER fail_second')}
+ expect(s.book()).toBe(before);
+ expect((await s.get()).status).toBe('ready');
+ expect((await s.act('save',{confirmed:true})).status).toBe(200);
+});

@@ -17,6 +17,7 @@ const story=[
 const quotes=story.map(s=>s[2]).filter(Boolean);
 const labelled=prompt=>[...prompt.matchAll(/^\[(B\d+) · scene prose \d+ · (.+)\]\n([\s\S]*?)(?=\n\n\[B|\n*$(?![\s\S]))/gm)].map(m=>({source:m[1],text:m[3]}));
 const drafted=[];
+let broken=true;
 function reply(system,prompt){
  if(system.includes('Give a verdict on every scene'))return {scenes:labelled(prompt).map(({source,text})=>{
   const found=quotes.filter(q=>text.includes(q));
@@ -24,14 +25,15 @@ function reply(system,prompt){
  })};
  const scene=prompt.slice(prompt.lastIndexOf('<scene>')+7,prompt.lastIndexOf('</scene>'));
  drafted.push(scene.trim());
- return {edits:quotes.filter(q=>scene.includes(q)).map(find=>({find,replace:find+' His eyes stayed open.',kind:'fact',why:'Tidefolk do not sleep.'}))};
+ if(broken&&scene.includes('yawned'))return {cut:true};
+ return {edits:[...(scene.includes('Leave the lamp')?[{find:'“Leave the lamp,” she said.',replace:'“Leave it,” she said.',kind:'style',why:'Shorter.'}]:[]),...quotes.filter(q=>scene.includes(q)).map(find=>({find,replace:find+' His eyes stayed open.',kind:'fact',why:'Tidefolk do not sleep.'}))]};
 }
 const fake=createServer(async(req,res)=>{
  let body='';for await(const part of req)body+=part;
  const {messages=[]}=JSON.parse(body||'{}');
  const value=reply(messages[0]?.content||'',messages.at(-1)?.content||'');
  res.writeHead(200,{'content-type':'text/event-stream'});
- res.end('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(value)},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+ res.end('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(value)},finish_reason:value.cut?'length':'stop'}]})+'\n\ndata: [DONE]\n\n');
 });
 await new Promise(done=>fake.listen(0,'127.0.0.1',done));
 async function api(path,method='GET',body){
@@ -63,7 +65,7 @@ try{
   await panel.getByLabel(/^Who or what/).selectOption(tidefolk.id);
   await click('Find the affected scenes');
   await panel.getByText('One sample · Low water').waitFor({timeout:20000});
-  assert.equal(await panel.getByRole('checkbox').count(),7);
+  assert.equal(await panel.locator('section input[type=checkbox]').count(),7);
   await panel.getByText('1 scene not affected').click();await panel.getByText('Only a cat sleeps here.').waitFor();
   assert.equal(drafted.length,1,'More than the sample was drafted');
   await fits();await panel.screenshot({path:shots+'/scope.png'});
@@ -73,6 +75,35 @@ try{
   assert.equal(await panel.getByRole('checkbox',{name:'The witness'}).isChecked(),false,'The narrowed scope was lost');
   assert.equal(await book(),original,'Finding scenes changed the book');
   console.log('PASS seven matches, one exclusion, one sample and a narrowed scope');
+ // Prepare the narrowed scope. One scene is cut off and retried without repeating the others.
+  const save=panel.getByRole('button',{name:/^Save /});
+  await panel.getByLabel(/^Protected passages/).fill('The clock read four.');
+  await click('Prepare 6 scenes');
+  await panel.getByText(/output limit.*The other scenes are unaffected/).waitFor({timeout:20000});
+  assert.equal(drafted.length,7);assert.equal(await save.count(),0);
+  broken=false;await click('Retry Salt stairs');
+  await p.waitForFunction(()=>document.querySelectorAll('.pass .passage').length===7,null,{timeout:20000});
+  assert.equal(drafted.length,8,'A finished scene was generated again');
+  assert(!drafted.slice(1).some(t=>t.includes('I was asleep')),'A scene outside the scope was drafted');
+  const loft=panel.getByRole('region',{name:'The net loft'});
+  assert.deepEqual(await loft.locator('h4').allTextContents(),['Style','Factual corrections']);
+  await fits();await loft.screenshot({path:shots+'/passages.png'});
+  await loft.locator('.passage').first().getByRole('button',{name:'Leave out'}).click();
+  const low=panel.getByRole('region',{name:'Low water'});
+  await low.getByRole('button',{name:'Revise'}).click();
+  await low.getByLabel('Your wording').fill('Nerin stood in the brine until the bell rang.');
+  await low.getByRole('button',{name:'Use this wording'}).click();
+  await low.getByText(/Accepted · Your wording/).waitFor();
+  await click('Accept 5 corrections');
+  await save.waitFor();
+  assert.equal(await book(),original,'Reviewing changed the book');
+  assert.equal(await save.textContent(),'Save 6 passages in 6 scenes');
+  console.log('PASS one failed scene retried, style and facts apart, a decision for each passage');
+  await save.click();await panel.getByText(/^Saved\./).waitFor();
+  assert.equal((await prose('Low water')).text,'Nerin stood in the brine until the bell rang. The clock read four.');
+  assert((await prose('The net loft')).text.includes('“Leave the lamp,” she said.'));
+  assert.equal((await prose('The witness')).text,story[6][1]);
+  console.log('PASS accepted passages saved');
  }catch(e){await p.screenshot({path:shots+'/failure.png',fullPage:true});console.log((await p.locator('body').innerText()).slice(0,2500));throw e}
  assert.deepEqual(errors,[]);
 }finally{await browser.close();fake.close()}
