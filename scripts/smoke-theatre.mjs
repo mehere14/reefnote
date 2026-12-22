@@ -12,6 +12,7 @@ await p.route('**/api/**',async r=>{
  if(u.endsWith('/memory'))json={decisions:[]}
  else if(u.endsWith('/trace'))json={trace:null}
  else if(u.endsWith('/compare'))json={comparison:null}
+ else if(u.endsWith('/alternates'))json={alternates:[]}
  else if(u.endsWith('/pass'))json={pass:null}
  else if(u.endsWith('/research'))json={research:null,access:{web:false,tool:null}}
  else if(u.endsWith('/plot-outline'))json={outline:null}

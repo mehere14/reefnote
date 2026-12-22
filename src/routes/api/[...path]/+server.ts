@@ -1,6 +1,7 @@
 import {memory} from '$lib/server/ai/theatre-memory';
 import {outline,createPlannedScene} from '$lib/server/ai/theatre-outline';
 import {trace} from '$lib/server/ai/theatre-trace';
+import {alternates} from '$lib/server/ai/theatre-alternate';
 import {compare} from '$lib/server/ai/theatre-compare';
 import {cardOverlap} from '$lib/server/ai/theatre-overlap';
 import {pass} from '$lib/server/ai/theatre-pass';
@@ -34,6 +35,7 @@ if(kind==='novels'){
  if(id&&action==='trace'&&['GET','POST'].includes(method))return trace(id,method==='POST'?await body():undefined);
  if(id&&action==='compare'&&['GET','POST'].includes(method))return compare(id,url.searchParams.get('scene'),method==='POST'?await body():undefined);
  if(id&&action==='card-overlap'&&method==='POST')return await cardOverlap(id,await body(),request.signal);
+ if(id&&action==='alternates'&&['GET','POST'].includes(method))return alternates(id,url.searchParams,method==='POST'?await body():undefined);
  if(id&&action==='pass'&&['GET','POST'].includes(method))return pass(id,method==='POST'?await body():undefined);
  if(id&&action==='research'&&['GET','POST'].includes(method))return research(id,method==='POST'?await body():undefined);
  if(id&&action==='theatre-batch'&&method==='POST')return theatreBatch(id,await body());

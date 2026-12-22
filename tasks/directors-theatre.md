@@ -6,7 +6,8 @@ Each checkbox is both a requirement and a task. W1–W9 refer to the workflow ta
 
 ## Progress log
 
-- **DT-29 to DT-36 merged, DT-37 is next. DT-35 stays open** · Built in three parallel branches and tested together. Simulated provider only.
+- **DT-37 completed, DT-38 is next** · Alternate stories keep a frozen copy of the book and a log of what the author kept, in their own tables. The log lets DT-38 replay from an earlier choice.
+- **DT-29 to DT-36 merged. DT-35 stays open** · Built in three parallel branches and tested together. Simulated provider only.
 - **Fixed after merging** · A card that ever had a suggestion could not be merged or deleted in Theatre. Settled suggestions no longer block it, and a restore brings their history back. A pending suggestion must be reviewed first.
 - **DT-36 completed** · Keep evidence, extrapolation, invention and canon apart, with deliberate exceptions.
 - **DT-35 partly built** · Questions are answered from supplied material with citations. No research tool is connected, so web access is shown as unavailable.
@@ -101,7 +102,7 @@ This first milestone can use the existing drafting services. It must work before
 
 ## 9. Explore alternatives and rewind
 
-- [ ] **DT-37 · W8** Fork provisional cards, relationships, plot and prose from a recorded revision. Explore two incompatible explanations across sessions without changing the main book.
+- [x] **DT-37 · W8** Fork provisional cards, relationships, plot and prose from a recorded revision. Explore two incompatible explanations across sessions without changing the main book. **Evidence** · [Five tests](../tests/theatre-alternate.test.ts) and `scripts/smoke-theatre-alternate.mjs` on a phone-sized screen. Two explanations rewrote the same card, scene and plot. Every table outside the two new ones was identical afterwards, and neither explanation appeared in the other’s request. An interrupted answer resumed after a restart. Simulated provider only. A fork starts from the book as it is now, with each card and prose revision recorded. Starting from an older saved version is not offered.
 - [ ] **DT-38 · W5, W8** Compare consequences across paths, replay from an earlier choice and merge only selected discoveries. Detect conflicts when the main book changes. Verify discard and restore.
 - [ ] **DT-39 · W1–W9** Run the [reference session](../docs/directors-theatre.md#reference-session-for-the-finished-experience) end to end. Repeat in a mystery where a detective must learn a clue before acting on it. Both must work without specialized science-fiction controls.
 

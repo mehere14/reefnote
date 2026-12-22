@@ -5,6 +5,7 @@ vi.mock('$lib/server/ai/theatre-trace', () => ({recoverTraces:vi.fn()}));
 vi.mock('$lib/server/ai/theatre-compare', () => ({recoverComparisons:vi.fn()}));
 vi.mock('$lib/server/ai/theatre-pass', () => ({recoverPasses:vi.fn()}));
 vi.mock('$lib/server/ai/theatre-research', () => ({recoverResearch:vi.fn()}));
+vi.mock('$lib/server/ai/theatre-alternate', () => ({recoverAlternates:vi.fn()}));
 vi.mock('$app/environment', () => ({building:false}));
 vi.mock('$env/dynamic/private', () => ({env:{NOVEL_STUDIO_PASSWORD:'test-password',HOST:'127.0.0.1'}}));
 vi.mock('$lib/server/lanes/chapters', () => ({migrateColumns:()=>{}}));
