@@ -7,6 +7,7 @@
  import ResponseContext from '$lib/components/ResponseContext.svelte';
  import TheatreMemory from '$lib/components/TheatreMemory.svelte';
  import TheatreTrace from '$lib/components/TheatreTrace.svelte';
+ import TheatreCompare from '$lib/components/TheatreCompare.svelte';
  import TheatreOutline from '$lib/components/TheatreOutline.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
  import {bodySections,sectionTarget} from '$lib/markdown-sections';
@@ -521,6 +522,10 @@
  function clearDraft(){
   working=locked=beforeRevision=excerpt=revisionInstruction=draftTurn='';lockDialogue=false;draftView='read'
  }
+ function useRepair(text:string){
+  beforeRevision=working;working=text;draftView='compare';pane.scrollTop=0;remember()
+ }
+ function openCard(id:string){const c=cards.find(c=>c.id===id);if(c)openSource(c)}
  async function acceptDraft(){
   if(missing.length)throw Error('Restore the protected passages before saving.');
   if(!working.trim())throw Error('Cannot save an empty draft.');
@@ -618,6 +623,7 @@
  <textarea rows="2" aria-label="Revision direction" placeholder="How should the scene change?" bind:value={revisionInstruction}></textarea>
  <button disabled={!!missing.length||!working.trim()} on:click={()=>run(revise)}>Revise working copy</button>
  </details>
+ {#if draftView!=='discard'}{#key scene}<TheatreCompare {novel} {scene} {rev} draft={working} {openCard} onrepair={useRepair}/>{/key}{/if}
  {#if draftView==='save'}
  <button class="primary" disabled={!working.trim()||!!missing.length} on:click={()=>run(acceptDraft)}>Confirm and save full scene</button>
  {:else if draftView!=='discard'}
@@ -628,6 +634,7 @@
  {:else if checkpoint}
  <p>Incomplete · {checkpoint.completed} completed beats. No manuscript changes.</p>
  <article>{checkpoint.text}</article>
+ {#key scene}<TheatreCompare {novel} {scene} {rev} draft={checkpoint.text} completed={checkpoint.completed} {openCard} onrepair={useRepair}/>{/key}
  <button class="primary" on:click={()=>run(()=>draftFull(true))}>Resume draft</button>
  <button on:click={()=>run(draftFull)}>Start over</button>
  {:else}<p>No complete draft yet. Your saved scene is unchanged.</p>
@@ -846,7 +853,7 @@
  {#if view==='talk'&&!quiet}
  {#key scene}<TheatreMemory {novel} {scene} message={last?.id||''} {cardName}/>{/key}
  <TheatreOutline {novel} onapplied={async()=>{cards=await api(path+'/cards')}}/>
- <TheatreTrace {novel} {cards} {scene} onexplore={text=>{question=text;void tick().then(()=>{const box=pane.querySelector<HTMLTextAreaElement>('.theatre-input textarea');box?.scrollIntoView({block:'center'});box?.focus()})}} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}} onprepared={p=>{suggestions=[...suggestions.filter(x=>x.id!==p.id),p];selected=[p.id];interpretations=[];decision='';show('review')}}/>
+ <TheatreTrace {novel} {cards} {scene} onexplore={text=>{question=text;void tick().then(()=>{const box=pane.querySelector<HTMLTextAreaElement>('.theatre-input textarea');box?.scrollIntoView({block:'center'});box?.focus()})}} {openCard} onprepared={p=>{suggestions=[...suggestions.filter(x=>x.id!==p.id),p];selected=[p.id];interpretations=[];decision='';show('review')}}/>
  {/if}
  {#if linkEditor}
  <section class="linker">
