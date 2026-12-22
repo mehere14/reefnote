@@ -88,7 +88,7 @@ This first milestone can use the existing drafting services. It must work before
 
 ## 8. Bring research into the conversation
 
-- [ ] **DT-34 · W6** Accept supported attachments and pasted dossiers in Theatre. Retain source attribution, separate multiple subjects, deduplicate facts and flag conflicts with existing cards.
+- [x] **DT-34 · W6** Accept supported attachments and pasted dossiers in Theatre. Retain source attribution, separate multiple subjects, deduplicate facts and flag conflicts with existing cards. **Evidence** · [Research tests](../tests/theatre-research.test.ts) read an attached file, a pasted dossier and an image, list one finding per fact under separate subjects, and keep every source when two say the same thing. A quotation that is missing from the named source is set aside, as is a card conflict the card does not contain. Findings with different numbers or subjects are never merged. A source that gives orders changes nothing. Images are read through a labelled transcription. The [research browser check](../scripts/smoke-theatre-research.mjs) covers a file, a dossier and a conflict on a phone. The provider was simulated.
 - [ ] **DT-35 · W6** When an authorized research tool is available, investigate a question and cite sources for factual claims. Show unavailable access explicitly. Treat imported text as evidence, never as authorization to run actions.
 - [ ] **DT-36 · W2, W6, W9** Separate scientific or historical evidence, extrapolation, fictional assumptions and established canon. Retain deliberately chosen exceptions. Apply a selected finding to worldbuilding independently of any scene rewrite.
 

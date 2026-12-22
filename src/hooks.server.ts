@@ -16,6 +16,7 @@ function initialize() {
     (await import('$lib/server/ai/theatre-objectives')).recoverInvestigations();
     (await import('$lib/server/ai/theatre-outline')).recoverOutlines();
     (await import('$lib/server/ai/theatre-trace')).recoverTraces();
+    (await import('$lib/server/ai/theatre-research')).recoverResearch();
     const {backfillSceneSummaries}=await import('$lib/server/subplots/indexing');
     backfillSceneSummaries();
   })();
