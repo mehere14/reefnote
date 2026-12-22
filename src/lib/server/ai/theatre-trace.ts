@@ -23,7 +23,7 @@ const found=z.object({items:z.array(z.object({text,quote:text,source:ref,kind:z.
 const consequence=z.object({text,why:text,category:z.enum(['family','movement','memory','physical','knowledge','other']).catch('other'),
  effect:z.enum(['contradicts','shifts','holds']),facts:z.array(ref).min(1),assumptions:z.array(text).max(10)});
 /** `order` is the position of a scene in reading order. */
-type Source={ref:string;id:string;card:string|null;form:string;title:string;text:string;order:number|null};
+export type Source={ref:string;id:string;card:string|null;form:string;title:string;text:string;order:number|null};
 type Fact={ref:string;text:string;quote:string;kind:string;source:string;card:string|null;title:string;form:string;order:number|null};
 type State={
  /** Set when following a practice. The card is then its place or group, and nothing is edited. */
@@ -34,7 +34,7 @@ type State={
 type Row={id:string;novel_id:string;rev:number;status:string;state:string;book:string};
 
 /** Everything established in the book. An edited card appears only as the working copy. */
-function readBook(novel:string,card:string,working?:string):Source[]{
+export function readBook(novel:string,card:string,working?:string):Source[]{
  const sources:Omit<Source,'ref'>[]=[];
  const cards=db.prepare(`SELECT c.id,c.type,c.title,c.body,c.fields,c.aliases,p.text prose,e.time_marker FROM cards c
   LEFT JOIN cards h ON h.id=c.parent_id LEFT JOIN scene_prose p ON p.scene_id=c.id LEFT JOIN elements e ON e.scene_id=c.id
@@ -60,7 +60,7 @@ function readBook(novel:string,card:string,working?:string):Source[]{
  return sources.map((s,i)=>({...s,ref:'B'+(i+1)}));
 }
 /** Request-sized parts. Long texts overlap, so a sentence on a boundary stays quotable. */
-function chunks(sources:Source[],size:number){
+export function chunks(sources:Source[],size:number){
  const parts:string[]=[],overlap=300;
  let current='';
  for(const s of sources){
