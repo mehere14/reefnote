@@ -87,6 +87,21 @@ try{
   await p.getByText('Scene saved.').waitFor();
   assert.equal(await prose(),repaired);
   console.log('PASS repair checked against both versions, reversible and saved only on confirmation');
+  // Later scenes are offered for a check only when there are some, and nothing runs until asked.
+  const offer=p.getByText('Later scenes may still rely on what you changed here.');
+  assert.equal(await offer.count(),0,'Offered a check with no later scene');
+  await add('scene','Morning','Ivo returns.',chapter.id);
+  await p.reload();await click('Revise saved scene');
+  await p.getByText('Direct a revision or protect lines').click();
+  await p.getByLabel('Revision direction').fill('Petra throws the key into the sea.');
+  await click('Revise working copy');await p.getByRole('button',{name:'Undo revision'}).waitFor();
+  await click('Review before saving');await click('Confirm and save full scene');await offer.waitFor();await fits();
+  await click('Check later scenes');
+  assert.equal(await p.getByLabel('What changes').inputValue(),'In “Night watch”: Petra throws the key into the sea.');
+  assert.equal((await api(root+'/pass')).pass,null,'A check started without being asked');
+  await fits();await p.reload();await p.getByText('Scene saved.').waitFor({state:'detached'});
+  await api(`cards/${scene.id}/prose`,'PUT',{text:repaired,baseRev:(await api(`cards/${scene.id}/prose`)).rev});
+  console.log('PASS later scenes offered after a rewrite');
   // List what two cards share, settle a conflict and approve the merge.
   const from=await add('object','Old dial','A brass dial.\nIt runs seven minutes fast.\n\n## Secrets\n\nSalt hides behind the glass.',undefined,{metal:'brass'});
   const into=await add('object','Tower dial','A brass dial.\nAlways seven minutes ahead.',undefined,{metal:'bronze'});

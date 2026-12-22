@@ -47,6 +47,10 @@
  $: chapterKey=storageKey+':chapter:'+current?.parent_id;
  $: chapterTitle=cards.find(c=>c.id===current?.parent_id)?.title;
  let plan:ReturnType<typeof scenePlan.parse>|undefined;
+ /** What a saved rewrite changed, while later scenes may still depend on the old version. */
+ let rewritten:string|null=null,carried:string|null=null;
+ const place=(c:Card)=>[cards.find(x=>x.id===c.parent_id)?.position??-1,c.position];
+ $: isLast=!current||!scenes.some(c=>{const [a,b]=place(c),[x,y]=place(current!);return a>x||a===x&&b>y});
  $: siblings=scenes.filter(c=>c.parent_id===current?.parent_id).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id));
  $: following=siblings[siblings.findIndex(c=>c.id===scene)+1];
  let working='',draftReason='',draftTurn='';
@@ -126,6 +130,7 @@
   history=rows.filter(m=>!internal.has(m.turn_id));
  }
  async function load(id?:string){
+  rewritten=carried=null;revised=[];
   const chosenIdea=ready&&!scene&&id?carry:'';
   if(chosenIdea)carry='';
   remember();ready=false;
@@ -312,7 +317,7 @@
  }
  async function draftFull(continueDraft=false){
   if(!scene)throw Error('Choose the scene to draft.');
-  if(!continueDraft){checkpoint=undefined;draftReason=question.trim()}
+  if(!continueDraft){checkpoint=undefined;draftReason=question.trim();revised=[]}
   progress='';show('draft');
   const text=await turn('Director’s Theatre · Full scene. '+(prose.trim()?'Rewrite the complete saved scene.':'Write the complete scene from the plan.')+
    ' Deliver all the prose through the closing beat. Return only the manuscript, with one ## Draft heading. Preserve existing facts and honor the author’s direction. '+
@@ -514,6 +519,7 @@
   notice=(saved.length?'Verified '+saved.join(', ')+'. ':'')+(remaining.length?'Not applied here — '+remaining.join(', ')+'. '+outcomes.find((r:any)=>r.status==='failed')?.message+' Review remaining changes before retrying. ':'')+'Scene prose unchanged.';
   cards=await api(path+'/cards')
  }
+ let revised:string[]=[];
  async function revise(){
   const sourceText=working;
   const range=revisionRange(sourceText,revisionScope,excerpt);
@@ -527,20 +533,26 @@
   const next=revisedCopy(sourceText,range,raw);
   if(revisionScope==='dialogue')validateDialogue(sourceText,next);
   beforeRevision=sourceText;working=next;
-  draftView='compare';revisionInstruction='';pane.scrollTop=0
+  draftView='compare';revised=[...revised,revisionInstruction.trim()];revisionInstruction='';pane.scrollTop=0
  }
  function clearDraft(){
-  working=locked=beforeRevision=excerpt=revisionInstruction=draftTurn='';lockDialogue=false;draftView='read'
+  working=locked=beforeRevision=excerpt=revisionInstruction=draftTurn=draftReason='';revised=[];lockDialogue=false;draftView='read'
  }
  function useRepair(text:string){
   beforeRevision=working;working=text;draftView='compare';pane.scrollTop=0;remember()
  }
  function openCard(id:string){const c=cards.find(c=>c.id===id);if(c)openSource(c)}
+ async function checkLater(){
+  carried=rewritten;rewritten=null;quiet=brief=false;talk();
+  await tick();setTimeout(()=>pane.querySelector('.pass')?.scrollIntoView({block:'center'}),300)
+ }
  async function acceptDraft(){
   if(missing.length)throw Error('Restore the protected passages before saving.');
   if(!working.trim())throw Error('Cannot save an empty draft.');
+  const reason=[draftReason,...revised].filter(Boolean).join(' ');
   await write(working);
-  clearDraft()
+  clearDraft();
+  if(!isLast)rewritten=reason&&'In “'+current!.title+'”: '+reason
  }
  async function write(text:string){
   busy='Saving…';
@@ -691,7 +703,9 @@
  {#if prose&&!working&&!checkpoint}<button on:click={()=>{working=prose;draftView='read';show('draft')}}>Revise saved scene</button>{/if}
  {#if current?.parent_id}<button on:click={()=>run(previewChapter)}>{chapterParts.length?'Review chapter':'Draft chapter'}</button><button on:click={()=>run(planScene)}>Plan a scene after this</button>{/if}
  <small>Tap any passage to direct it.</small>
- {#if undo?.rev===rev}<button on:click={()=>run(async()=>{await write(undo!.text);undo=null})}>Undo prose save</button>{/if}</div>
+ {#if undo?.rev===rev}<button on:click={()=>run(async()=>{await write(undo!.text);undo=null;rewritten=null})}>Undo prose save</button>{/if}</div>
+ {#if rewritten!==null}<p>Later scenes may still rely on what you changed here.</p>
+ <div class="row"><button on:click={checkLater}>Check later scenes</button><button on:click={()=>rewritten=null}>Not now</button></div>{/if}
  <article>{#each chunks as chunk,i}<button class:focused={i===at&&at>0} class="para" title="Direct this moment" on:click={()=>{readingTop=pane.scrollTop;go(i)}}>{chunk.text||'Begin this scene'}</button>{/each}</article>
  {:else if view==='talk'}
  {#if scene}<div class="row"><button on:click={resume}>← Resume {current?.title}</button></div>{/if}
@@ -869,7 +883,7 @@
  <TheatreOutline {novel} onapplied={async()=>{cards=await api(path+'/cards')}}/>
  <TheatreTrace {novel} {cards} {scene} onexplore={text=>{question=text;void tick().then(()=>{const box=pane.querySelector<HTMLTextAreaElement>('.theatre-input textarea');box?.scrollIntoView({block:'center'});box?.focus()})}} {openCard} onprepared={p=>{suggestions=[...suggestions.filter(x=>x.id!==p.id),p];selected=[p.id];interpretations=[];decision='';show('review')}}/>
  <TheatreAlternate {novel} onbook={async()=>{cards=await api(path+'/cards');if(scene)await refreshSaved([scene])}}/>
- <TheatrePass {novel} {cards} onsaved={refreshSaved} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}}/>
+ <TheatrePass {novel} {cards} suggested={carried} onsaved={refreshSaved} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}}/>
  <TheatreResearch {novel} {cards} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}} onprepared={list=>{suggestions=[...suggestions.filter(x=>!list.some(p=>p.id===x.id)),...list];selected=list.map(p=>p.id);interpretations=[];decision='';show('review')}}/>
  {/if}
  {#if linkEditor}

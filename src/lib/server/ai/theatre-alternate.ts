@@ -7,7 +7,7 @@ import {contextBudget} from './providers/models';
 import {getConfig} from './settings';
 import {getPrompt} from './prompts';
 import {recallTerms} from './theatre-recall';
-import {ask,backgroundReading} from './theatre-reading';
+import {ask,backgroundReading,withTitles} from './theatre-reading';
 import {applyChange,movedSince,newId,replay,takeBook,type Book,type Change} from './alternate-book';
 import {applyMerge,compareSides,discoveriesOf,listMerges,previewMerge,restoreMerge} from './alternate-merge';
 import {contrast} from './alternate-contrast';
@@ -162,7 +162,10 @@ async function step(row:Step,state:State,signal:AbortSignal){
  const {text,unread}=material(book,touched(log),[state.request,alternate.title,alternate.premise].join(' '),room-Math.min(1200,room/8));
  const missing=unread.length?('\n\n[Not shown for lack of space: '+unread.join('; ')).slice(0,Math.min(1100,room/8-50))+']':'';
  const result=await ask(createProvider(c),c.modelWrite,['brainstorm'],instruction,opening+history+'The book in this alternate:\n\n'+text+missing+request,answer,limit,signal);
- Object.assign(state,{reply:result.reply,unread,...check(book,result.changes)});
+ const names=new Map([...[...references(book).ids].map(([ref,id])=>[ref,[...book.cards,...book.plots].find(x=>x.id===id)!.title] as const),
+  ...result.changes.filter(o=>o.ref&&o.title).map(o=>[o.ref.toUpperCase(),o.title] as const)]);
+ const plain=(value:string)=>withTitles(value,names,JSON.stringify(book)+state.request);
+ Object.assign(state,{reply:plain(result.reply),unread,...check(book,result.changes.map(o=>({...o,text:plain(o.text),why:plain(o.why)})))});
  return false;
 }
 const job=backgroundReading<State,Step>('alternate','theatre_alternate_steps',step);

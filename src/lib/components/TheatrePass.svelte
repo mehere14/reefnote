@@ -9,8 +9,11 @@
  export let openCard:(id:string)=>void;
  /** Called with the scenes whose saved prose changed. */
  export let onsaved:(scenes:string[])=>void;
+ /** A change to start from, offered after a scene was rewritten. */
+ export let suggested:string|null=null;
  let pass:any=null,loaded=false,busy=false,error='',change='',card='',note='',protect='',keepDialogue=false,starting=false;
  const path='/novels/'+novel+'/pass';
+ $: if(suggested!==null){change=suggested;starting=true}
  $: working=!!pass&&['queued','running'].includes(pass.status);
  $: subjects=cards.filter(c=>!['chapter','scene','beat'].includes(c.type));
  async function send(action?:string,extra:object={}){

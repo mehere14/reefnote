@@ -8,6 +8,19 @@ import {getPrompt} from './prompts';
 /** Shared by Theatre work that reads a whole book in the background and cites what it finds. */
 export const flat=(value:string)=>value.replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/\s+/g,' ').trim().toLowerCase();
 
+/**
+ * The model cites material by short labels such as C9. Show the author titles instead.
+ * Bare labels are left alone when the author's own material uses the same characters.
+ */
+export function withTitles(text:string,names:Map<string,string>,source=''){
+ return text.replace(/(\[?)\b([A-Z]\d{1,3}(?:(?:, | and )[A-Z]\d{1,3})*)\b(\]?)(?: \(\*?([^()*]+)\*?\))?/g,(all,open,list,close,aside)=>{
+  const refs:string[]=list.split(/, | and /),bracketed=!!open&&!!close;
+  if(refs.some(r=>!names.has(r)||!bracketed&&new RegExp('\\b'+r+'\\b').test(source)))return all;
+  const title=[...new Set(refs.map(r=>names.get(r)!))].join(', ');
+  return (bracketed?'':open)+title+(bracketed?'':close)+(aside&&flat(aside)!==flat(title)?all.slice(all.indexOf(' (',open.length+list.length)):'');
+ });
+}
+
 export async function ask<T>(provider:Provider,model:string,flows:string[],instruction:string,prompt:string,schema:z.ZodType<T,z.ZodTypeDef,any>,limit:number,signal:AbortSignal):Promise<T>{
  const system=[getPrompt('preamble'),...flows.map(flow=>getPrompt('flow.'+flow)),instruction].join('\n');
  if(system.length+prompt.length>limit)throw new CoreError(400,'The material exceeds the context budget. Increase it in Settings.');

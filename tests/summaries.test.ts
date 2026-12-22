@@ -24,7 +24,8 @@ it('gives a thinking Gemini model room to think on top of the reply',async()=>{
  globalThis.fetch=async(url,init)=>{limits[/models\/([^:]+)/.exec(String(url))![1]]=JSON.parse(String(init!.body)).generationConfig.maxOutputTokens;return sse('Done.','STOP')};
  for(const model of ['gemini-flash-latest','gemini-2.5-flash','gemini-2.0-flash'])
   for await(const _ of createProvider(config).stream({model,system:'',messages:[{role:'user',content:'Hi'}],maxTokens:220,temperature:0})){}
- expect(limits['gemini-flash-latest']).toBeGreaterThanOrEqual(8000);
+ expect(limits['gemini-flash-latest']).toBeGreaterThanOrEqual(40000);
+ expect(limits['gemini-flash-latest']-220+16000).toBeLessThanOrEqual(65536);
  expect(limits['gemini-2.5-flash']).toBeGreaterThanOrEqual(8000);
  // Older models do not think, and refuse a larger ceiling.
  expect(limits['gemini-2.0-flash']).toBe(220);

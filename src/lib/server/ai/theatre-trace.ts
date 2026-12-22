@@ -9,7 +9,7 @@ import {getPrompt} from './prompts';
 import {storeSuggestion} from './structure';
 import {listMemory,memory} from './theatre-memory';
 import {checkPaths,citations,followingPrompt,practiceSchema,readingPractice,type Exception,type Path} from './theatre-practice';
-import {ask,backgroundReading,flat} from './theatre-reading';
+import {ask,backgroundReading,flat,withTitles} from './theatre-reading';
 
 db.exec(`CREATE TABLE IF NOT EXISTS theatre_traces(
  id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
@@ -129,7 +129,8 @@ async function step(row:Row,state:State,signal:AbortSignal){
  const schema=z.object({consequences:z.array(consequence).max(80)}).refine(r=>r.consequences.every(x=>x.facts.every(f=>known.has(f))),'Unknown fact');
  const result=await ask(provider,c.modelWrite,['check'],tracingPrompt,
   JSON.stringify({change:{card:state.title,...changedLines(state.before,state.after)},facts:evidence}),schema,limit,signal);
- state.consequences=result.consequences.map(x=>({...x,inferred:!!x.assumptions.length}));
+ const names=new Map(state.facts.map(f=>[f.ref,f.title])),plain=(value:string)=>withTitles(value,names,row.book);
+ state.consequences=result.consequences.map(x=>({...x,text:plain(x.text),why:plain(x.why),assumptions:x.assumptions.map(plain),inferred:!!x.assumptions.length}));
  const used=new Set(result.consequences.flatMap(x=>x.facts));
  state.unused=state.facts.filter(f=>!used.has(f.ref)).map(f=>f.ref);
  return false;

@@ -10,7 +10,7 @@ import {storeSuggestion} from './structure';
 import {listMemory,memory} from './theatre-memory';
 import {basisOf,bases,deliberate,exceptionSection,findingLine,keepStatement,withFinding,type Basis,type Canon} from './research-basis';
 import {attachmentSchema,prepareAttachments} from './attachments';
-import {ask,backgroundReading,flat} from './theatre-reading';
+import {ask,backgroundReading,flat,withTitles} from './theatre-reading';
 import {chunks} from './theatre-trace';
 import {researchAccess,researchTool,usableResults} from './research-tool';
 
@@ -178,7 +178,10 @@ async function step(row:Row,state:State,signal:AbortSignal){
   const schema=answered.refine(a=>a.claims.every(x=>x.findings.every(f=>known.has(f))),'Unknown finding');
   const {claims,gaps}=facts.length?await ask(provider,c.modelWrite,['ask'],answeringPrompt,JSON.stringify({question,findings:facts,canon:canon.map(({ref,title,quote,exception})=>({ref,card:title,quote,...(exception?{deliberate:true}:{})}))}),schema,limit,signal)
    :{claims:[],gaps:['The supplied material does not cover this question.']};
-  state.answers.push({question,web:web||{status:'off',results:0},omitted,claims:claims.filter(x=>x.findings.length),gaps,unsupported:claims.filter(x=>!x.findings.length).map(x=>x.text)});
+  const names=new Map([...facts.map(f=>[f.ref,f.subject] as const),...canon.map(m=>[m.ref,m.title] as const)]);
+  const plain=(value:string)=>withTitles(value,names,question+row.book);
+  const said=claims.map(x=>({...x,text:plain(x.text),assumptions:x.assumptions.map(plain)}));
+  state.answers.push({question,web:web||{status:'off',results:0},omitted,claims:said.filter(x=>x.findings.length),gaps:gaps.map(plain),unsupported:said.filter(x=>!x.findings.length).map(x=>x.text)});
   delete state.ask;
   state.phase='done';
  }
