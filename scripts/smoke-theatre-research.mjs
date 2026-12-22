@@ -87,8 +87,33 @@ try{
   assert.equal(await panel.getByLabel('Also search Test library. Only your question is sent.').isChecked(),false,'Searching must be a choice');
   await p.unroute('**/research');await p.reload();await answer.waitFor();
   assert.equal(await cards(),before,'Answering changed a card');
+  // Each kind of statement stays apart, in the answer and under each subject.
+  assert.deepEqual(await answer.locator('.basis').allTextContents(),['Evidence','Extrapolation']);
+  assert.deepEqual(await panel.locator('h4').allTextContents(),['Evidence','Extrapolation','Fictional assumptions','Fictional assumptions']);
   console.log('PASS cited answer, unavailable web access and simulated search result');
   console.log('PASS file and dossier, separate subjects, shared source and card conflict');
+  await panel.getByText('Keep my version',{exact:true}).click();
+  await panel.getByLabel('Why it is different, if you want to note it').fill('She lied to the archivist.');
+  await click('Keep as a deliberate exception');
+  await panel.getByText('Kept on purpose in Petra').waitFor();
+  assert((await api(root+'/memory')).decisions.some(d=>d.status==='chosen'&&d.statement.includes('Petra is 34')));
+  assert.equal(await cards(),before,'Keeping an exception changed a card');
+  await panel.getByLabel('A tower clock could stop within a decade',{exact:true}).check();
+  await panel.locator('.apply').scrollIntoViewIfNeeded();await fits();
+  await panel.screenshot({path:shots+'/kinds.png'});
+  await click('Prepare 1 for review');
+  await click('Preview 1 selected →');
+  await p.getByRole('button',{name:/^Approve 1/}).waitFor();
+  assert.equal(await cards(),before,'Preview changed a card');
+  await p.getByRole('button',{name:/^Approve 1/}).click();
+  const body=async()=>(await api('cards/'+clock.id)).card.body;
+  for(let i=0;!(await body()).includes('Extrapolation')&&i<60;i++)await p.waitForTimeout(50);
+  assert.equal(await body(),'A brass clock on the pier.\n\n- A tower clock could stop within a decade (Extrapolation · tides.md)');
+  assert.equal((await api('cards/'+petra.id)).card.body,'Petra is 34. She repairs clocks.');
+  assert.equal((await api(`cards/${scene.id}/prose`)).text,'Petra winds the clock.');
+  await p.goto(`${base}/n/${novel.id}/theatre`);
+  await click('Close research');await p.getByText('Bring in research',{exact:true}).waitFor();
+  console.log('PASS separate kinds, kept exception and reviewed finding');
  }catch(e){await p.screenshot({path:shots+'/failure.png',fullPage:true});console.log((await p.locator('body').innerText()).slice(0,2500));throw e}
  assert.deepEqual(errors,[]);
 }finally{await browser.close();fake.close()}

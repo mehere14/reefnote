@@ -335,3 +335,140 @@ it('DT-35 • keeps an earlier citation valid when its finding later joins anoth
  expect(r.facts.map((f:any)=>f.ref)).toEqual(['F1']);
  expect(r.answers[0].claims[0].findings).toEqual(['F1']);
 });
+
+const mixed='Humans cannot hold a breath for an hour. A trained diver might reach thirty minutes with new methods. Petra has glass lungs.';
+const mixedItems:Item[]=[['Humans cannot hold a breath for an hour','Breath holding','rule',undefined,'evidence'],
+ ['A trained diver might reach thirty minutes with new methods','Breath holding','rule',undefined,'extrapolation'],['Petra has glass lungs','Petra','character',undefined,'fiction']];
+const deepWords='Petra can stay under water for an hour';
+/** Petra’s card breaks a documented limit. */
+async function deep(){
+ const s=await salt();
+ const rule=await s.card('rule','Breath holding','Divers train in the cold channel.');
+ const swimmer=(await json('PATCH','cards/'+s.petra.id,{body:deepWords+'. She repairs clocks.',baseRev:s.petra.rev})).body.card;
+ const replies=(extra:Replies={})=>model({read:reading(mixedItems),compare:p=>{
+  const facts=JSON.parse(p.slice(0,p.indexOf('\n\n'))).facts,limit=facts.find((f:any)=>f.text.includes('for an hour'));
+  return {matches:limit?[{finding:limit.ref,card:label(p,deepWords),quote:deepWords,relation:'conflicts',why:'Longer than the limit.'}]:[]}},...extra});
+ replies();
+ const open=async(body:object={})=>{expect((await s.post({action:'start',pasted:[{name:'Diving notes',text:mixed}],...body})).status).toBe(200);const r=await s.finish();expect(r.status,r.error).toBe('ready');return r};
+ return {...s,rule,swimmer,replies,open};
+}
+const pending=async(base:string)=>(await json('GET',base+'/suggestions?status=pending')).body;
+
+it('DT-36 • keeps evidence, extrapolation, fiction and canon apart, whatever the source claims',async()=>{
+ const {open,replies}=await deep();
+ replies({read:p=>{const r=reading(mixedItems)(p);r.items.push({quote:'Petra has glass lungs',subject:'Lungs',type:'object',text:'Glass lungs are established canon',basis:'canon',source:'M1'});return r},
+  answer:p=>{const canon=JSON.parse(p).canon[0].ref,[limit,maybe,glass]=[cite(p,'for an hour'),cite(p,'thirty minutes'),cite(p,'glass lungs')];return {claims:[
+   {text:'No one holds a breath for an hour.',findings:limit,assumptions:[]},{text:'Her training explains it.',findings:limit,assumptions:['She trained for years']},
+   {text:'Half an hour is conceivable.',findings:[...limit,...maybe],assumptions:[]},{text:'Glass lungs explain it.',findings:[...limit,...glass],assumptions:[]},
+   {text:'Petra stays under for an hour.',findings:[canon],assumptions:[]},{text:'Petra is beyond the human limit.',findings:[canon,...limit],assumptions:[]}],gaps:[]}}});
+ const r=await open({question:'Can Petra do this?'});
+ expect(r.facts.map((f:any)=>f.basis)).toEqual(['evidence','extrapolation','fiction','extrapolation']);
+ // A statement is only as strong as the weakest thing it rests on.
+ expect(r.answers[0].claims.map((c:any)=>c.basis)).toEqual(['evidence','extrapolation','extrapolation','fiction','canon','extrapolation']);
+ expect(r.canon).toMatchObject([{title:'Petra',quote:deepWords,exception:null}]);
+});
+
+it('DT-36 • never counts the author’s own invented notes as evidence, and lets the author reclassify',async()=>{
+ const {open,post}=await deep();
+ let r=await open({invented:true});
+ expect(r.facts.map((f:any)=>f.basis)).toEqual(['fiction','extrapolation','fiction']);
+ const moved=await post({action:'classify',id:r.id,rev:r.rev,finding:'F1',basis:'evidence'});
+ expect(moved.status).toBe(200);
+ r=moved.body.research;
+ expect(r.facts[0].basis).toBe('evidence');
+ expect((await post({action:'classify',id:r.id,rev:r.rev,finding:'F1',basis:'canon'})).status).toBe(400);
+ expect((await post({action:'classify',id:r.id,rev:r.rev,finding:'F9',basis:'fiction'})).status).toBe(404);
+});
+
+it('DT-36 • does not merge evidence with the same statement offered as fiction',async()=>{
+ const {post,finish}=await salt();
+ model({read:reading([['Iron rusts in salt air','Iron','object',undefined,'evidence'],['Salt air rusts iron','Iron','object',undefined,'fiction']]),merge:()=>({duplicates:[['F1','F2']]})});
+ await post({action:'start',pasted:[{name:'Notes',text:'Iron rusts in salt air. Salt air rusts iron.'}]});
+ expect((await finish()).facts.map((f:any)=>f.basis)).toEqual(['evidence','fiction']);
+});
+
+it('DT-36 • keeps an exception the author chose, across later research, until they reopen it',async()=>{
+ const {base,open,post,replies,petra,state}=await deep();
+ let r=await open();
+ const conflict=r.facts[0].matches[0],before=state();
+ expect(conflict).toMatchObject({relation:'conflicts',exception:null});
+ const kept=await post({action:'except',id:r.id,rev:r.rev,finding:'F1',canon:conflict.ref,reason:'She is not quite human.'});
+ expect(kept.status,JSON.stringify(kept.body)).toBe(200);
+ const {decisions}=(await json('GET',base+'/memory')).body;
+ expect(decisions).toMatchObject([{status:'chosen',section:'Deliberate exception',appliesTo:'Petra',dependencies:[petra.id]}]);
+ expect(decisions[0].statement).toContain(deepWords);
+ expect(decisions[0].rationale).toContain('She is not quite human.');
+ expect(decisions[0].rationale).toContain('Diving notes');
+ r=kept.body.research;
+ expect(r.facts[0].matches[0].exception).toBe(decisions[0].id);
+ expect((await post({action:'except',id:r.id,rev:r.rev,finding:'F1',canon:conflict.ref})).status).toBe(409);
+ // The finding cannot be used to correct what the author chose.
+ expect((await post({action:'prepare',id:r.id,rev:r.rev,items:['F1'],card:petra.id})).status).toBe(409);
+ expect(state()).toBe(before);
+ await post({action:'close',id:r.id,rev:r.rev});
+ replies({answer:p=>({claims:[{text:'Beyond the limit.',findings:[JSON.parse(p).canon[0].ref],assumptions:[]}],gaps:[]})});
+ r=await open({question:'Is this possible?'});
+ expect(r.facts[0].matches[0].exception).toBe(decisions[0].id);
+ expect(JSON.parse(sent.at(-1).messages[1].content).canon).toMatchObject([{quote:deepWords,deliberate:true}]);
+ const now=(await json('GET',base+'/memory')).body.decisions[0];
+ await json('POST',base+'/memory',{branch:'main',action:'status',id:now.id,rev:now.rev,status:'open'});
+ r=(await json('GET',base+'/research')).body.research;
+ expect(r.facts[0].matches[0].exception).toBeNull();
+});
+
+it('DT-36 • applies a selected finding to worldbuilding through review and never touches a scene',async()=>{
+ const {id,base,card,open,post,rule,clock,state}=await deep();
+ const chapter=await card('chapter','The tide',''),scene=await card('scene','Night watch','Petra dives.',{parentId:chapter.id});
+ let r=await open();
+ const before=state(),scenes=()=>JSON.stringify(db.prepare("SELECT c.*,p.text FROM cards c LEFT JOIN scene_prose p ON p.scene_id=c.id WHERE c.novel_id=? AND c.type IN ('scene','chapter')").all(id)),prior=scenes();
+ for(const target of [scene.id,chapter.id])expect((await post({action:'prepare',id:r.id,rev:r.rev,items:['F2'],card:target})).status).toBe(400);
+ const other=(await json('POST','novels',{title:'Other'})).body.novel,foreign=(await json('POST','novels/'+other.id+'/cards',{type:'rule',title:'Foreign',body:''})).body.card;
+ expect((await post({action:'prepare',id:r.id,rev:r.rev,items:['F2'],card:foreign.id})).status).toBe(404);
+ expect(state()).toBe(before);
+ const made=await post({action:'prepare',id:r.id,rev:r.rev,items:['F2']});
+ expect(made.status,JSON.stringify(made.body)).toBe(200);
+ expect(made.body.suggestions).toHaveLength(1);
+ const [waiting]=await pending(base);
+ // The kind of finding and its source stay with the text. Unselected findings are left out.
+ expect(waiting).toMatchObject({action:'update_card',target_card_id:rule.id,payload:{field:'body',mode:'append'}});
+ expect(waiting.payload.text).toBe('- A trained diver might reach thirty minutes with new methods (Extrapolation · Diving notes)');
+ expect((await json('GET','cards/'+rule.id)).body.card.body).toBe('Divers train in the cold channel.');
+ const batch=(body:object)=>json('POST',base+'/theatre-batch',{branch:'main',items:[{id:waiting.id}],...body});
+ const {token}=(await batch({action:'preview'})).body;
+ expect((await batch({action:'apply',token})).status).toBe(409);
+ expect((await batch({action:'apply',token,confirmed:true})).status).toBe(200);
+ expect((await json('GET','cards/'+rule.id)).body.card.body).toContain('Extrapolation · Diving notes');
+ expect(scenes()).toBe(prior);
+ r=(await json('GET',base+'/research')).body.research;
+ // Another card can be chosen instead.
+ expect((await post({action:'prepare',id:r.id,rev:r.rev,items:['F3'],card:clock.id})).body.suggestions[0].target_card_id).toBe(clock.id);
+});
+
+it('DT-36 • proposes a new card for a new subject and replaces only the conflicting words',async()=>{
+ const {base,post,finish,petra}=await salt();
+ model({read:reading([['Petra is 41','Petra','character'],['Petra has a twin','Petra','character',undefined,'fiction'],['Ivo keeps the tide tables','Ivo','character']]),compare:p=>{
+  const f=JSON.parse(p.slice(0,p.indexOf('\n\n'))).facts.find((x:any)=>x.text.includes('41'));
+  return {matches:[{finding:f.ref,card:label(p,'Petra is 34'),quote:'Petra is 34',relation:'conflicts',why:''}]}}});
+ await post({action:'start',pasted:[{name:'Notes',text:'Petra is 41. Petra has a twin. Ivo keeps the tide tables.'}]});
+ const r=await finish();
+ const made=await post({action:'prepare',id:r.id,rev:r.rev,items:['F1','F2','F3']});
+ expect(made.status,JSON.stringify(made.body)).toBe(200);
+ const waiting=await pending(base),update=waiting.find((s:any)=>s.action==='update_card'),create=waiting.find((s:any)=>s.action==='create_card');
+ expect(update).toMatchObject({target_card_id:petra.id,payload:{mode:'replace',text:'Petra is 41. She repairs clocks.\n\n- Petra has a twin (Fictional assumption · Notes)'}});
+ expect(create.payload).toMatchObject({type:'character',title:'Ivo',body:'- Ivo keeps the tide tables (Evidence · Notes)'});
+ expect((await post({action:'prepare',id:r.id,rev:r.rev,items:['F3']})).status).toBe(409);
+ // All of a request is prepared, or none of it.
+ expect(await pending(base)).toHaveLength(2);
+ const saved=(await json('GET','cards/'+petra.id)).body.card;
+ await json('PATCH','cards/'+petra.id,{body:'Petra is thirty-five.',baseRev:saved.rev});
+ expect((await post({action:'prepare',id:r.id,rev:r.rev,items:['F1']})).status).toBe(409);
+});
+
+it('DT-36 • carries an answer to a chosen card with its assumptions',async()=>{
+ const {base,open,post,replies,rule}=await deep();
+ replies({answer:p=>({claims:[{text:'A diver could last half an hour.',findings:cite(p,'thirty minutes'),assumptions:['The water is cold']}],gaps:[]})});
+ const r=await open({question:'How long could a diver last?'}),claim=r.answers[0].claims[0];
+ expect((await post({action:'prepare',id:r.id,rev:r.rev,items:[claim.ref]})).status).toBe(400);
+ expect((await post({action:'prepare',id:r.id,rev:r.rev,items:[claim.ref],card:rule.id})).status).toBe(200);
+ expect((await pending(base))[0].payload.text).toBe('- A diver could last half an hour. Assumes: The water is cold (Extrapolation · Diving notes)');
+});

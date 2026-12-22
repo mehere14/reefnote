@@ -847,7 +847,7 @@
  {#if view==='talk'&&!quiet}
  {#key scene}<TheatreMemory {novel} {scene} message={last?.id||''} {cardName}/>{/key}
  <TheatreOutline {novel} onapplied={async()=>{cards=await api(path+'/cards')}}/>
- <TheatreResearch {novel} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}}/>
+ <TheatreResearch {novel} {cards} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}} onprepared={list=>{suggestions=[...suggestions.filter(x=>!list.some(p=>p.id===x.id)),...list];selected=list.map(p=>p.id);interpretations=[];decision='';show('review')}}/>
  <TheatreTrace {novel} {cards} {scene} onexplore={text=>{question=text;void tick().then(()=>{const box=pane.querySelector<HTMLTextAreaElement>('.theatre-input textarea');box?.scrollIntoView({block:'center'});box?.focus()})}} openCard={id=>{const c=cards.find(c=>c.id===id);if(c)openSource(c)}} onprepared={p=>{suggestions=[...suggestions.filter(x=>x.id!==p.id),p];selected=[p.id];interpretations=[];decision='';show('review')}}/>
  {/if}
  {#if linkEditor}
