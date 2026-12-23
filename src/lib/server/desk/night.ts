@@ -6,6 +6,7 @@ import {clash,quoted,type Slip} from '../../desk';
 import {assemble} from '../ai/context';
 import {activeChat} from '../ai/chats';
 import {getPrompt} from '../ai/prompts';
+import {canSearch,googleSearch,searchGoogle} from '../ai/google-search';
 import {researchTool,usableResults} from '../ai/research-tool';
 import {getConfig} from '../ai/settings';
 import {recall,recalledText} from '../ai/theatre-recall';
@@ -66,7 +67,7 @@ async function understand(kit:Kit,said:string,about?:Slip){
  const wanted=await light(kit,route,routePrompt,said,300).catch(error=>{if(kit.signal.aborted)throw error;return {kind:'ideas' as const,subject:''}});
  if(wanted.kind==='check'){
   const question=wanted.subject.trim()||said;
-  if(!researchTool())return say(kit.novel,'assistant','No web search is set up, so I cannot check that against real sources. You can still think it through here as an idea.');
+  if(!researchTool()&&!canSearch(kit.c))return say(kit.novel,'assistant','No web search is set up, so I cannot check that against real sources. You can still think it through here as an idea.');
   // The question is shown first. Nothing leaves until the writer presses Search.
   return lay(kit,[{kind:'search',title:'Look this up?',body:question.slice(0,400),about:about?.id}]);
  }
@@ -106,6 +107,14 @@ async function join(kit:Kit,a:Slip,b:Slip){
 }
 async function look(kit:Kit,question:Slip){
  const tool=researchTool();
+ if(!tool&&canSearch(kit.c)){
+  kit.status('Searching with '+googleSearch);
+  const web=await searchGoogle(kit.c,question.body,kit.signal);
+  if(!web){mark(question.id,'aside');return say(kit.novel,'assistant','Google gave no sources for “'+question.body+'”. Treat it as an idea, not a fact.')}
+  db.transaction(()=>{lay(kit,[{kind:'fact',title:question.body,body:'',web,about:question.about}]);mark(question.id,'used')})();
+  // Only the question goes in the chat. The chat is sent to the model later, and Google's answer must not be.
+  return say(kit.novel,'assistant','Looked up “'+question.body+'”. What Google found is on the table.');
+ }
  if(!tool)throw new CoreError(409,'No web search is set up.');
  kit.status('Searching with '+tool.name);
  const found=usableResults(await tool.search(question.body,kit.signal));
@@ -199,7 +208,7 @@ export function nightState(novel:string){
   const p=JSON.parse(s.payload);
   return {id:s.id,kind:s.action==='create_card'?'new':'changed',type:p.type||s.card_type,title:p.title||s.card_title,line:p.line||p.body||'',why:s.why,quote:p.quote||'',card:s.target_card_id,status:s.status};
  });
- return {novel:{id:info.id,title:info.title},ready:!!getConfig(),web:researchTool()?.name||null,empty:!(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND type NOT IN ('premise','outline','style') LIMIT 1").get(novel))&&!(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND type='premise' AND trim(body)!=''").get(novel)),
+ return {novel:{id:info.id,title:info.title},ready:!!getConfig(),web:researchTool()?.name||(canSearch(getConfig())?googleSearch:null),empty:!(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND type NOT IN ('premise','outline','style') LIMIT 1").get(novel))&&!(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND type='premise' AND trim(body)!=''").get(novel)),
   working,error,
   question:messages.filter(m=>m.role==='user').at(-1)?.text||'',reply:spoke,
   slips:slipRows(novel,"status='slip'"),aside:slipRows(novel,"status='aside'").filter(s=>['idea','name'].includes(s.kind)).slice(-20).reverse(),changes,notes,

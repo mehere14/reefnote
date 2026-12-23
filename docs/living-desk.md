@@ -45,7 +45,7 @@ REEFNOTE_BUILD_DIR=.svelte-kit/desk-build node scripts/smoke-desk.mjs
 - **A card** made from an idea, or filed from the talk, is an ordinary pending suggestion. Keep, Hand back and Undo are the desk's.
 - **A name** is checked against the names in the book in code (`clash` in `src/lib/desk.ts`). Using one renames the card, with Undo. Scenes already written keep the old name.
 - **Answers** list a source only when its exact words are in that card or its scene.
-- **Facts** need a registered `ResearchTool` (`src/lib/server/ai/research-tool.ts`). None is registered, so the table says so. With one, the writer sees the question and presses Search before it is sent, and a fact is kept only when its quote is in the result it names.
+- **Facts** come from Google Search when the AI provider is Google (`src/lib/server/ai/google-search.ts`). The writer sees the question and presses Search before it is sent, and nothing else goes with it. Google's terms ask that the answer is shown unchanged beside its search suggestions and is not analysed, so it is one request, shown as given, and never put in the chat, a card or any later request. They also limit keeping results to two years. An answer with no source is not shown as a fact. A registered `ResearchTool` (`research-tool.ts`) is used first if there is one. Director's Theatre does not use Google Search, because it passes results to another model.
 - The work runs in the server and carries on when the page closes. The page asks how it is going about once a second.
 - **New chat** writes a page of notes and sets the slips aside.
 

@@ -1,4 +1,4 @@
-import {beforeEach,expect,it} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 const db=(await import('../src/lib/server/db')).default;
 const routes=await import('../src/routes/api/[...path]/+server');
 const ai=await import('../src/lib/server/ai/api');
@@ -24,6 +24,7 @@ async function book(){
  return {id,root,add,tam,state,act,settled,think};
 }
 const count=(id:string)=>(db.prepare('SELECT count(*) n FROM cards WHERE novel_id=?').get(id) as any).n;
+afterEach(()=>vi.unstubAllGlobals());
 beforeEach(()=>{
  if(!db.memory)throw Error('Test database must be in memory');
  asked=[];registerResearchTool(null);ai.setProviderFactory(()=>provider);
@@ -113,4 +114,29 @@ it('tells the writer about a failure, a stop and a broken answer, and keeps what
 it('spots names a reader could confuse',()=>{
  expect(clash('Inez',['Ines Marrow'])).toBe('Ines Marrow');expect(clash('Marlow',['Ines Marrow'])).toBe('Ines Marrow');
  expect(clash('Oriel',['Ines Marrow','Tam'])).toBe('');expect(clash('The Lamp',['The Drowned Bell'])).toBe('');
+});
+
+const googleReply=(grounded=true)=>({candidates:[{finishReason:'STOP',content:{parts:[{text:'Hmm.',thought:true},{text:'It’s true. Dull, though.'}]},
+ ...(grounded?{groundingMetadata:{searchEntryPoint:{renderedContent:'<p>try this</p>'},groundingChunks:[{web:{uri:'https://example.com/a',title:'A'}},{web:{uri:'javascript:alert(1)',title:'bad'}}],
+  groundingSupports:[{segment:{endIndex:Buffer.byteLength('It’s true.')},groundingChunkIndices:[0,1]}]}}:{})}],usageMetadata:{promptTokenCount:9,candidatesTokenCount:5}});
+it('asks Google only the question, ties each sentence to its source, and keeps the answer away from the model',async()=>{
+ db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('ai',?)").run(JSON.stringify({provider:'google',modelWrite:'writer',modelStruct:'light',apiKey:'test-key'}));
+ const b=await book();await b.think('Think.');
+ const usual=answers['thinking out loud. Decide'];
+ answers['thinking out loud. Decide']=()=>({kind:'check',subject:'Can a bell ring under water?'});
+ const sent:{url:string;body:string}[]=[];let grounded=true;
+ vi.stubGlobal('fetch',async(url:string,o:any)=>{sent.push({url,body:o.body});return Response.json(googleReply(grounded))});
+ let s=await b.think('Could Ines hear the drowned bell?');
+ expect(s.web).toBe('Google Search');expect(sent).toEqual([]);
+ const ask=s.slips.find((x:any)=>x.kind==='search');
+ await b.act({action:'search',id:ask.id});s=await b.settled();
+ expect(sent).toHaveLength(1);expect(JSON.parse(sent[0].body).tools).toEqual([{google_search:{}}]);
+ expect(sent[0].body).toContain('Can a bell ring under water?');expect(sent[0].body).not.toMatch(/Ines|Tam|Ninth/);expect(sent[0].url).not.toContain('test-key');
+ expect(s.slips.find((x:any)=>x.kind==='fact').web).toEqual({parts:[{text:'It’s true.',sources:[1]},{text:' Dull, though.',sources:[]}],sources:[{title:'A',url:'https://example.com/a'}],suggestions:'<p>try this</p>'});
+ answers['thinking out loud. Decide']=usual;asked=[];await b.think('More.');
+ expect(JSON.stringify(asked)).not.toContain('Dull, though');
+ // Without a source it is never shown as a fact.
+ answers['thinking out loud. Decide']=()=>({kind:'check',subject:'Second?'});grounded=false;
+ s=await b.think('And this?');await b.act({action:'search',id:s.slips.find((x:any)=>x.kind==='search').id});s=await b.settled();
+ expect(s.reply).toContain('no sources');expect(s.slips.filter((x:any)=>x.kind==='fact')).toHaveLength(1);
 });

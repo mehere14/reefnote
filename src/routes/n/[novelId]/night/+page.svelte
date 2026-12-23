@@ -6,6 +6,7 @@
  import {quietDesk} from '$lib/appearance';
  import type {DeskChange,Slip} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
+ import WebFact from '$lib/components/WebFact.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
  type State={novel:{id:string;title:string};ready:boolean;web:string|null;empty:boolean;working:{status:string;said:string}|null;error:string;question:string;reply:string;
@@ -70,7 +71,7 @@
    <article class="slip in" class:over={over===s.id} class:on={joining===s.id||about===s.id} draggable={!busy&&!state?.working}
     on:dragstart={e=>{joining=s.id;e.dataTransfer?.setData('text/plain',s.id)}} on:dragend={()=>{joining='';over=''}} on:dragover={e=>{if(joining&&joining!==s.id){e.preventDefault();over=s.id}}} on:dragleave={()=>over=''} on:drop|preventDefault={()=>join(joining,s.id)}>
     <h2>{s.title}</h2><p>{s.body}</p>
-    {#each hanging(s.id) as f (f.id)}<div class="facts">{#if f.body}<p>{f.body}</p>{/if}<ul>{#each f.facts||[] as x}<li class={x.effect}><b>{x.effect==='supports'?'Holds':'Against'}</b> {x.claim} <a href={x.url} target="_blank" rel="noreferrer noopener">{x.source}</a></li>{/each}</ul>{#if f.fixes?.length}<p>Ways to make it hold:</p><ul>{#each f.fixes as x}<li>{x}</li>{/each}</ul>{/if}</div>{/each}
+    {#each hanging(s.id) as f (f.id)}<div class="facts">{#if f.web}<WebFact answer={f.web}/>{/if}{#if f.body}<p>{f.body}</p>{/if}<ul>{#each f.facts||[] as x}<li class={x.effect}><b>{x.effect==='supports'?'Holds':'Against'}</b> {x.claim} <a href={x.url} target="_blank" rel="noreferrer noopener">{x.source}</a></li>{/each}</ul>{#if f.fixes?.length}<p>Ways to make it hold:</p><ul>{#each f.fixes as x}<li>{x}</li>{/each}</ul>{/if}</div>{/each}
     <div class="row">
      {#if ideas.length>1}<button disabled={!!busy||!!state?.working} aria-pressed={joining===s.id} aria-label={joining&&joining!==s.id?'Join with '+s.title:'Join '+s.title} on:click={()=>pick(s.id)}>{joining&&joining!==s.id?'Join with this':'Join'}</button>{/if}
      <button aria-pressed={about===s.id} aria-label="Talk about {s.title}" on:click={()=>talkAbout(s.id)}>Talk</button>
@@ -89,7 +90,7 @@
    {#if s.kind==='search'}<h2>Look this up?</h2><p>{s.body}</p><small>Only this question is sent{state?.web?' to '+state.web:''}. Nothing from your book goes with it.</small><div class="row"><button class="yes" disabled={!!busy||!!state?.working||!state?.web} on:click={()=>act({action:'search',id:s.id})}>Search</button><button disabled={!!busy} on:click={()=>act({action:'drop',id:s.id})}>Leave it</button></div>
    {:else}<h2>{s.title}</h2>{#if s.body}<p>{s.body}</p>{/if}
     {#if s.kind==='answer'}{#if s.sources?.length}<h3>Where it says so</h3><ul>{#each s.sources as x}<li>“{x.quote}” <a href="/n/{novel}/{['scene','chapter','beat'].includes(x.type)?'chapters':x.type==='premise'?'premise':x.type==='outline'?'outline':['character','group','relationship'].includes(x.type)?'characters':x.type==='arc'?'arcs':['setting','rule','object','event'].includes(x.type)?'world':x.type==='style'?'styles':'plots'}/{x.card}">{x.title}</a></li>{/each}</ul>{:else}<p class="clash">I could not point to a line in your book for this.</p>{/if}
-    {:else}<ul>{#each s.facts||[] as x}<li class={x.effect}><b>{x.effect==='supports'?'Holds':'Against'}</b> {x.claim} <a href={x.url} target="_blank" rel="noreferrer noopener">{x.source}</a></li>{/each}{#each s.fixes||[] as x}<li>{x}</li>{/each}</ul>{/if}
+    {:else if s.web}<WebFact answer={s.web}/>{:else}<ul>{#each s.facts||[] as x}<li class={x.effect}><b>{x.effect==='supports'?'Holds':'Against'}</b> {x.claim} <a href={x.url} target="_blank" rel="noreferrer noopener">{x.source}</a></li>{/each}{#each s.fixes||[] as x}<li>{x}</li>{/each}</ul>{/if}
     <div class="row"><button disabled={!!busy} aria-label="Clear {s.title}" on:click={()=>act({action:'drop',id:s.id})}>Clear it</button></div>{/if}
   </article>{/each}{/if}{/each}
   {#if state?.changes.length}<h2 class="part">Waiting for your book</h2><div class="slips">{#each state.changes as c (c.id)}<article class="slip pencil in" class:used={c.status==='accepted'}>
