@@ -16,7 +16,8 @@ await api(`turning-points/${tp.id}/approve`,'POST',{baseRev:tp.rev});
 let e=await api(`subplots/${subplot.id}/elements`,'POST',{title:'Joss notices power logs',turning_point_id:tp.id});
 e=await api(`elements/${e.scene_id}/spec`,'PUT',{baseVersion:e.version,purpose:'Joss notices suspicious power logs.',cards:[{card_id:joss.id,role:'on_stage'}]});
 await api(`elements/${e.scene_id}/approve`,'POST',{baseVersion:e.version});
-await api(`cards/${e.scene_id}/prose`,'PUT',{baseRev:1,text:'Joss studied the logs.\n\nMira held her breath.'});
+await api(`cards/${e.scene_id}/prose`,'PUT',{baseRev:1,text:'Joss studied the logs.\n\n*Mira* held her breath.'});
+await api(`cards/${scene.id}/prose`,'PUT',{baseRev:1,text:'1984. *Low water,* she said.\n\nNothing else moved.'});
 const browser=await chromium.launch({headless:true,channel:'chrome'});const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];
 page.on('pageerror',err=>errors.push(err.stack));page.setDefaultTimeout(15000);mkdirSync('/tmp/reefnote-unified-browser',{recursive:true});
 async function shell(){await page.locator('.app.workspace').waitFor();await page.getByRole('textbox',{name:'Message to co-writer'}).waitFor();await page.waitForFunction(()=>!document.querySelector('.app')?.textContent?.includes('Loading your story'));const sizes=await page.evaluate(()=>{const c=document.querySelector('.editor-pane').getBoundingClientRect(),chat=document.querySelector('.dock').getBoundingClientRect();return {center:c.x,right:chat.x};});assert(sizes.right>sizes.center,'Chat should be beside the editor');}
@@ -78,5 +79,7 @@ try{
  await page.screenshot({path:'/tmp/reefnote-unified-browser/phone-sidebar.png'});
  await page.getByRole('button',{name:'Editor',exact:true}).click();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:'/tmp/reefnote-unified-browser/phone-editor.png'});
  await page.goto(`${base}/n/${novel.id}/subplots?subplot=${subplot.id}`);await page.waitForURL(`**/plots?subplot=${subplot.id}`);await page.getByRole('button',{name:'Story',exact:true}).click();await page.getByRole('combobox',{name:'Switch plot'}).waitFor();
+ await page.goto(`${base}/n/${novel.id}/chapters/${chapter.id}?read=1`);await page.locator('article.reading em').getByText('Low water,',{exact:true}).waitFor();assert.equal(await page.locator('article.reading p').first().textContent(),'1984. Low water, she said.');
+ await page.goto(`${base}/n/${novel.id}/plots?subplot=${subplot.id}`);await page.getByRole('button',{name:/read whole plot/i}).first().click();await page.locator('article.reading em').getByText('Mira',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);console.log('Unified section grids, card switching, chapter/subplot drilldowns, legacy links, and phone navigation passed.');
 }catch(error){console.log('URL',page.url());console.log('Page errors',errors);console.log((await page.locator('body').innerText()).slice(0,2200));await page.screenshot({path:'/tmp/reefnote-unified-browser/failure.png'});throw error;}finally{await browser.close();}

@@ -25,6 +25,13 @@ for (const markdown of [parser, previewParser]) {
 previewParser.renderer.rules.link_open = () => '<span>';
 previewParser.renderer.rules.link_close = () => '</span>';
 
+// Scene prose is read as written: only emphasis is formatted, so a paragraph that
+// opens with "1984." or "-" never turns into a list and line breaks stay put.
+const proseParser = new MarkdownIt('zero', {html: false}).enable(['emphasis', 'escape']);
+
+export function renderProse(text: string): string {
+ return proseParser.renderInline(text);
+}
 
 export function renderMarkdown(text: string, interactive = true): string {
  return (interactive ? parser : previewParser).render(text);

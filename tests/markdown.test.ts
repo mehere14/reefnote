@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {renderMarkdown} from '../src/lib/markdown';
+import {renderMarkdown,renderProse} from '../src/lib/markdown';
 
 describe('chat Markdown', () => {
  it('formats naming options with LaTeX arrows, Unicode spaces and nested bullets', () => {
@@ -53,4 +53,18 @@ it('never loads an image named in a reply, because its address could carry story
   expect(html).not.toContain('<img');expect(html).not.toContain('secret');
   expect(html).toContain('[Image: the &lt;tower&gt;]');
  }
+});
+
+describe('scene prose', () => {
+ it('shows italics and bold without their markers', () => {
+  expect(renderProse('*Metal rolls to water, Petra,* her father said. *Give it a hammock.*')).toBe('<em>Metal rolls to water, Petra,</em> her father said. <em>Give it a hammock.</em>');
+  expect(renderProse('_Low water_ and **never** again')).toBe('<em>Low water</em> and <strong>never</strong> again');
+  expect(renderProse('*One line\nand the next*')).toBe('<em>One line\nand the next</em>');
+ });
+ it('leaves everything else exactly as the author wrote it', () => {
+  for(const text of ['1984. It rained.','# 9 Harbour Row','- No, wait.','    Indented line','First line\nsecond line','* * *','***','5 * 3 * 2','snake_case_name','An unclosed *thought','[Reference](https://example.com)','![x](https://example.com/a.png)','`code` costs $5'])expect(renderProse(text)).toBe(text);
+ });
+ it('never lets prose become page code', () => {
+  expect(renderProse('<script>alert(1)</script> *<b>hi</b>* &amp;')).toBe('&lt;script&gt;alert(1)&lt;/script&gt; <em>&lt;b&gt;hi&lt;/b&gt;</em> &amp;amp;');
+ });
 });

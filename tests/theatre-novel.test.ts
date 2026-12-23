@@ -150,6 +150,38 @@ it('DT-06 • inserts an approved plan once between two scenes and preserves ord
  expect(rows.filter((c:any)=>c.parent_id===added.body.card.id).map((c:any)=>c.body)).toEqual(plan.beats);
 });
 
+it('DT-06 • asks for one scene plan as data and never passes a Markdown reply to the page',async()=>{
+ const {base,scene}=await fixture();
+ const plan={title:'The hidden stair',purpose:'Find the key',viewpoint:'Petra',beats:['Turn back','Lift a tile']};
+ const ideas='## The Iron Grate\nType: Bridge\nGoal: Find who knocked.\n\n## The Leeward Drain\nType: Parallel';
+ async function ask(...replies:string[]){
+  const sent:any[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(_url:string,init:RequestInit)=>{sent.push(JSON.parse(init.body as string));return providerStream(replies[sent.length-1]);}));
+  const start=await json('POST',base+'/turns',{scope:scene.id,flow:'theatre_plan',text:'Plan one new scene after Night watch.',includeCardContext:true,contextCardIds:[scene.id]});
+  const log=await(await request('GET','turns/'+start.body.turnId+'/stream')).text();
+  const text=[...log.matchAll(/event: text\ndata: (.*)/g)].map(m=>JSON.parse(m[1])).join('');
+  return {sent,log,text};
+ }
+ const good=await ask('```json\n'+JSON.stringify(plan)+'\n```');
+ expect(JSON.parse(good.text)).toEqual(plan);
+ expect(good.sent).toHaveLength(1);
+ const system=good.sent[0].messages[0].content;
+ expect(system).not.toContain('Propose 3–6 additional scenes');
+ expect(system).toContain('valid JSON only');
+ expect(good.sent[0].messages[1].content).toContain('The keeper sees a light.');
+
+ const second=await ask(ideas,JSON.stringify(plan));
+ expect(second.sent).toHaveLength(2);
+ expect(JSON.parse(second.text)).toEqual(plan);
+
+ const failed=await ask(ideas,ideas);
+ expect(failed.sent).toHaveLength(2);
+ expect(failed.text).toBe('');
+ expect(failed.log).toContain('event: error');
+ expect(failed.log).toContain('did not return a usable scene plan');
+ expect(failed.log).not.toMatch(/JSON|Unexpected token/);
+});
+
 it('DT-07 • retries scene three of four using accepted and pending prose in order',async()=>{
  const {base,chapter,scene,card,send}=await fixture();
  for(const t of ['Low Water','The Signature','First Crossing'])await card('scene',t,t+' plan',chapter.id);

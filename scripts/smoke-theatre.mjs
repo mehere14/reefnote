@@ -24,7 +24,7 @@ await p.route('**/api/**',async r=>{
  }else if(u.endsWith('/messages'))json=history
  else if(u.endsWith('/theatre-actions')&&req.postDataJSON().action!=='suggest'){
  const t=req.postDataJSON().text
- reply=req.postDataJSON().action==='theatre_draft'?'## Draft\nOpening.\n\nClosing.':t.includes('Audition')?'[{"title":"Mystery","text":"Middle."},{"title":"Reversal","text":"Turn."}]':t.includes('Interpret only')?'[1]':'Practice\n→ Follow Petra\n→ Stay ashore'
+ reply=req.postDataJSON().action==='theatre_plan'?JSON.stringify({title:'The hidden stair',purpose:'Find the key',viewpoint:'Petra',beats:['Turn back','Lift a tile']}):req.postDataJSON().action==='theatre_draft'?'## Draft\nOpening.\n\nClosing.':t.includes('Audition')?'[{"title":"Mystery","text":"Middle."},{"title":"Reversal","text":"Turn."}]':t.includes('Interpret only')?'[1]':'Practice\n→ Follow Petra\n→ Stay ashore'
  history.push({role:'user',text:t},{role:'assistant',text:reply})
  json={turnId:'id'}
  }else if(u.endsWith('/stream'))return r.fulfill({contentType:'text/event-stream',body:'event: text\ndata: '+JSON.stringify(reply)+'\n\nevent: done\ndata: {}\n\n'})
@@ -83,6 +83,18 @@ await p.reload()
 await p.getByLabel('Insert here').waitFor()
 if(prose!=='One.\n\nTwo.')throw Error('Preview changed manuscript')
 console.log('PASS combined take and insert recovery')
+prose='*One* more.\n\nTwo.'
+// The page saves its place as it closes, so clear that from elsewhere.
+await p.goto(base+'/settings')
+await p.evaluate(()=>localStorage.clear())
+await p.goto(base+'/n/fixture/theatre?scene=s')
+await p.locator('.para em').getByText('One',{exact:true}).waitFor()
+if((await p.locator('.para').first().innerText()).includes('*'))throw Error('Raw italic markers')
+await click('Plan a scene after this')
+await p.getByLabel('Title',{exact:true}).waitFor()
+if(await p.getByLabel('Title',{exact:true}).inputValue()!=='The hidden stair'||await p.getByLabel('Beat 2').inputValue()!=='Lift a tile')throw Error('Plan not shown')
+if(prose!=='*One* more.\n\nTwo.')throw Error('Formatting changed manuscript')
+console.log('PASS italics and scene plan')
 console.log('Pass: review, explicit save, undo, chat link')
 }catch(e){console.log((await p.locator('body').innerText()).slice(0,550));throw e}
 }finally{await b.close()}

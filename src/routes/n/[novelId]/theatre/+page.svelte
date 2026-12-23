@@ -1,4 +1,5 @@
 <script lang="ts">
+ import {renderProse} from '$lib/markdown';
  import {onMount,onDestroy,tick} from 'svelte';
  import {replaceState} from '$app/navigation';
  import {page} from '$app/stores';
@@ -30,6 +31,7 @@
    if(text.includes('Author decision: '))return text.split('Author decision: ').at(-1)||text;
   }
   if(message.role==='assistant'&&text.includes('"title"')){
+   try{const p=scenePlan.parse(jsonReply(text));return '**'+p.title+'**\n\n'+p.purpose+'\n\nViewpoint: '+p.viewpoint+'\n\n'+p.beats.map(b=>'- '+b).join('\n')}catch{}
    try{return takesFrom(text).map(t=>t.title+' — '+t.text).join('\n\n')}catch{}
   }
   return text;
@@ -308,7 +310,7 @@
  }
  async function planScene(){
   const raw=await turn('Plan one new scene after '+current?.title+(following?' and before '+following.title:' at the end of this chapter')+
-   '. Use only JSON with title, purpose, viewpoint (strings) and beats (array of short strings). Author direction: '+question,false,'theatre_plan');
+   '.'+(question.trim()?' Author direction: '+question.trim():''),false,'theatre_plan');
   plan=scenePlan.parse(jsonReply(raw));show('plan')
  }
  async function placeScene(){
@@ -586,7 +588,7 @@
  <fieldset disabled={!!busy}>
  {#if carry}<details><summary>Idea you chose to carry forward</summary><Markdown text={carry} interactive={false}/><button on:click={()=>carry=''}>Set this idea aside</button></details>{/if}
  {#if view==='stage'}
- <article><p>{focus.text||'The page is yours.'}</p></article>
+ <article><p>{@html renderProse(focus.text||'The page is yours.')}</p></article>
  <div class="row">
  <button class="primary" on:click={talk}>Brainstorm</button>
  <button on:click={()=>{show('read');void center()}}>Return to full scene</button>
@@ -608,9 +610,9 @@
  {#if undo?.rev===rev}<button on:click={()=>run(async()=>{await write(undo!.text);undo=null})}>Undo prose save</button>{/if}</div>
  </section>
  {:else if view==='insert'}
- <article><p>{focus.text}</p></article>
+ <article><p>{@html renderProse(focus.text)}</p></article>
  <label>Insert here<textarea rows="7" bind:value={addition}></textarea></label>
- <article><p>{chunks[at+1]?.text||'End of scene'}</p></article>
+ <article><p>{@html renderProse(chunks[at+1]?.text||'End of scene')}</p></article>
  <div class="row"><button class="primary" disabled={!addition.trim()} on:click={()=>run(()=>write(insertAt(prose,focus.end,addition)))}>Save insert to manuscript</button><button on:click={()=>show('stage')}>Back to stage</button><button on:click={()=>{previous='insert';talk()}}>Brainstorm</button></div>
 
  {:else if view==='draft'}
@@ -706,7 +708,7 @@
  {#if undo?.rev===rev}<button on:click={()=>run(async()=>{await write(undo!.text);undo=null;rewritten=null})}>Undo prose save</button>{/if}</div>
  {#if rewritten!==null}<p>Later scenes may still rely on what you changed here.</p>
  <div class="row"><button on:click={checkLater}>Check later scenes</button><button on:click={()=>rewritten=null}>Not now</button></div>{/if}
- <article>{#each chunks as chunk,i}<button class:focused={i===at&&at>0} class="para" title="Direct this moment" on:click={()=>{readingTop=pane.scrollTop;go(i)}}>{chunk.text||'Begin this scene'}</button>{/each}</article>
+ <article>{#each chunks as chunk,i}<button class:focused={i===at&&at>0} class="para" title="Direct this moment" on:click={()=>{readingTop=pane.scrollTop;go(i)}}>{@html renderProse(chunk.text||'Begin this scene')}</button>{/each}</article>
  {:else if view==='talk'}
  {#if scene}<div class="row"><button on:click={resume}>← Resume {current?.title}</button></div>{/if}
  {#if investigation}

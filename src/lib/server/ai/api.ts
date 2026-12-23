@@ -11,6 +11,8 @@ import {stanceKey,whyKey} from '../../groups';
 import {resolveProfile} from '../groups/resolve';
 import {applyInline,fieldHash,handleInline,inlineAcceptance} from './inline';
 import {attachmentSchema,prepareAttachments,attachmentContext} from './attachments';
+import {jsonReply} from '../../theatre';
+import {scenePlan} from '../../theatre-plan';
 import {ulid} from 'ulid';
 import {z} from 'zod';
 import db from '../db';
@@ -89,6 +91,8 @@ if(inline){changed=applyInline(target.id,p,inline,id);}else if(s.action==='creat
 }else if(change.field==='body')changed=updateCard(target.id,{body:append(target.body),baseRev:target.rev},meta);else{const fields=JSON.parse(target.fields),key=change.field.replace(/^fields\./,'');fields[key]=append(fields[key]||'');changed=updateCard(target.id,{fields,baseRev:target.rev},meta);}}
 db.prepare("UPDATE suggestions SET status='accepted',resolved_at=?,payload=? WHERE id=?").run(Date.now(),JSON.stringify(p),id);if(changed.card)enqueue('digest',`digest:${changed.card.id}`,{cardId:changed.card.id},30000);enqueue('checks',`checks:${s.novel_id}`,{novelId:s.novel_id},2000);return {...changed,suggestion:parse(db.prepare('SELECT * FROM suggestions WHERE id=?').get(id))};})();if(stale)throw Object.assign(new Error('This card changed since the suggestion was made'),{status:409,reason:'changed'});return result;}
 export function rejectSuggestion(id:string){return db.transaction(()=>{const s=db.prepare('SELECT * FROM suggestions WHERE id=?').get(id) as any;if(!s)throw Object.assign(new Error('Suggestion not found'),{status:404});if(!['pending','stale'].includes(s.status))throw Object.assign(new Error('Suggestion already resolved'),{status:409});db.prepare("UPDATE suggestions SET status='rejected',resolved_at=? WHERE id=?").run(Date.now(),id);db.prepare('INSERT OR REPLACE INTO rejections(novel_id,fingerprint,what,created_at) VALUES(?,?,?,?)').run(s.novel_id,s.fingerprint,s.what,Date.now());return parse(db.prepare('SELECT * FROM suggestions WHERE id=?').get(id));})();}
+// The Studio scene-ideas prompt asks for several Markdown headings, so a single plan needs its own.
+const planInstruction='Plan exactly one new scene for the place in the chapter the writer names. Do not write prose. Return one JSON object with only these keys: title, purpose and viewpoint (non-empty strings), and beats (1 to 20 short strings in story order). This format replaces any other heading or Markdown instruction.';
 async function runTurn(id:string){const state=streams.get(id)!;if(state.started)return;state.started=true;const t=db.prepare('SELECT * FROM turns WHERE id=?').get(id) as any;// Theatre reviews a complete working copy. Do not also create a Studio append suggestion.
 const rehearsal=t.flow==='theatre_draft';
 const planning=t.flow==='theatre_plan';
@@ -127,12 +131,28 @@ if(rehearsal){
  if(missing)warnings.push(missing+' optional references did not fit. Check context before accepting.');
  if(warnings.length)event(id,'progress',{message:warnings.join(' ')});
 }
-const systemPrompt=()=>[t.include_card_context===0?getPrompt('conversation'):getPrompt('preamble'),context.styleText,t.include_card_context===0?'':getPrompt('flow.'+promptFlow)].filter(Boolean).join('\n');saveTurnContext(id,context.manifest,context.styleLayers||[]);db.prepare('UPDATE turns SET tokens_in=? WHERE id=?').run(Math.ceil((context.text.length+(context.styleText?.length||0))/3.6),id);event(id,'style',context.styleLayers||[]);event(id,'context',context.manifest);event(id,'phase','writing');const attached=attachmentContext(db.prepare("SELECT attachments FROM (SELECT attachments,created_at,rowid FROM messages WHERE chat_id=? AND role='user' ORDER BY created_at DESC,rowid DESC LIMIT 5) ORDER BY created_at,rowid").all(t.chat_id) as any[]);let text='';
+const systemPrompt=()=>[t.include_card_context===0?getPrompt('conversation'):getPrompt('preamble'),context.styleText,planning?planInstruction+getPrompt('json'):t.include_card_context===0?'':getPrompt('flow.'+promptFlow)].filter(Boolean).join('\n');saveTurnContext(id,context.manifest,context.styleLayers||[]);db.prepare('UPDATE turns SET tokens_in=? WHERE id=?').run(Math.ceil((context.text.length+(context.styleText?.length||0))/3.6),id);event(id,'style',context.styleLayers||[]);event(id,'context',context.manifest);event(id,'phase','writing');const attached=attachmentContext(db.prepare("SELECT attachments FROM (SELECT attachments,created_at,rowid FROM messages WHERE chat_id=? AND role='user' ORDER BY created_at DESC,rowid DESC LIMIT 5) ORDER BY created_at,rowid").all(t.chat_id) as any[]);let text='';
 const neonChat=t.flow==='card_chat'&&c.provider==='google'&&c.modelWrite.replace(/^models\//,'')==='gemini-4-neon';
 const output=revising||t.flow==='draft'||t.flow==='scene_draft'
  ? draftOutput(c,t.flow==='scene_draft'?16000:8192)
  : {maxTokens:neonChat?16_384:4096,thinkingLevel:neonChat?'MEDIUM' as const:undefined};
+async function writePlan(prompt:string){
+ for(let attempt=0;attempt<2;attempt++){
+  let raw='';
+  for await(const delta of provider.stream({
+   model:c!.modelWrite,system:systemPrompt(),messages:[{role:'user',content:prompt+attached.text+(attempt?'\nReturn one complete, valid JSON object and nothing else.':''),images:attached.images}],
+   ...output,temperature:c!.temps?.write??.9,signal:state.abort.signal,
+  }))raw+=delta;
+  let plan;
+  try{plan=scenePlan.parse(jsonReply(raw));}
+  catch(error){if(error instanceof z.ZodError||error instanceof SyntaxError)continue;throw error;}
+  text=JSON.stringify(plan);event(id,'text',text);
+  return;
+ }
+ throw new Error('The Co-writer did not return a usable scene plan. Nothing was changed. Try again.');
+}
 async function write(prompt:string){
+ if(planning)return writePlan(prompt);
  if(t.flow==='draft')checkDraftBudget(systemPrompt()+prompt+attached.text,context.budget,context.self?.title||'scene');
  for await(const delta of provider.stream({
   model:c!.modelWrite,system:systemPrompt(),messages:[{role:'user',content:prompt+attached.text,images:attached.images}],
