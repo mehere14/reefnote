@@ -132,7 +132,7 @@ try{
   kind='names';await say('Names for the ferry?',m);await heading('Oriel',m).waitFor();assert(await fits(m),'Sideways scrolling with names');await phone.close();current=p;
  });
  assert(await fits(),'Sideways scrolling');
- assert.deepEqual(problems,[],'Browser console');assert.deepEqual(serverErrors.filter(x=>!/Night table:/.test(x)),[],'Server log');
+ assert.deepEqual(problems,[],'Browser console');assert.deepEqual(serverErrors.filter(x=>!/Desk \(night\):/.test(x)),[],'Server log');
  console.log('PASS no console or server errors',serverErrors);
 }finally{await browser.close();model.closeAllConnections();model.close()}
 process.exit(0);

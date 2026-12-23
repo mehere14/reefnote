@@ -8,6 +8,7 @@ import {getConfig} from '../ai/settings';
 import {checkpointSchema} from '../ai/theatre-draft';
 import {cardsRead,deskPlan} from './draft';
 import {blank,example,guessRules,hand,smooth,tell,type Steer} from './steer';
+import {board} from './board';
 import {clearTable,night} from './night';
 import {changedLines,paragraphs,type DeskChange,type Fork,type Strike} from '../../desk';
 
@@ -36,7 +37,7 @@ function sceneOf(novel:string,scene:string){
  return card;
 }
 function deskRow(novel:string,suggestion:string){
- const row=db.prepare("SELECT s.* FROM suggestions s JOIN turns t ON t.id=s.turn_id WHERE s.id=? AND s.novel_id=? AND t.flow IN ('desk_draft','desk_night') AND s.fingerprint NOT LIKE 'slip:%'").get(suggestion,novel) as any;
+ const row=db.prepare("SELECT s.* FROM suggestions s JOIN turns t ON t.id=s.turn_id WHERE s.id=? AND s.novel_id=? AND t.flow IN ('desk_draft','desk_night','desk_board') AND s.fingerprint NOT LIKE 'slip:%'").get(suggestion,novel) as any;
  if(!row)throw new CoreError(404,'That change is no longer here.');
  return {...row,payload:JSON.parse(row.payload)};
 }
@@ -209,7 +210,7 @@ export async function deskAction(novel:string,input:unknown,url:URL,dispatch:Dis
   case 'return':deskRow(novel,op.id);settle(()=>rejectSuggestion(op.id));return Response.json({ok:true});
   case 'undo':undo(novel,op.id);return Response.json({ok:true});
   case 'new-chat':{
-   if(op.scene!==night)sceneOf(novel,op.scene);
+   if(op.scene!==night&&op.scene!==board)sceneOf(novel,op.scene);
    const fresh=await freshChat(novel,op.scene,signal);
    if(op.scene===night)clearTable(novel);
    return Response.json(fresh);
