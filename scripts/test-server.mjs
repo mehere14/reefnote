@@ -2,9 +2,9 @@
 import {createServer} from 'node:http';
 import {spawnSync} from 'node:child_process';
 import {readFileSync,realpathSync} from 'node:fs';
-import {dirname} from 'node:path';
+import {dirname,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 
 if(process.env.REEFNOTE_ISOLATED!=='1'){
  const runner=fileURLToPath(new URL('./isolated-test.mjs',import.meta.url));
@@ -32,6 +32,6 @@ export const base='http://127.0.0.1:'+server.address().port;
 process.env.ORIGIN=base;
 process.env.HOST='127.0.0.1';
 process.env.PORT=String(server.address().port);
-const {handler}=await import('../build/handler.js');
+const {handler}=await import(process.env.REEFNOTE_BUILD_DIR?pathToFileURL(resolve(process.env.REEFNOTE_BUILD_DIR,'handler.js')).href:'../build/handler.js');
 server.on('request',handler);
 

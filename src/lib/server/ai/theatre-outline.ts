@@ -39,7 +39,7 @@ type State={phase:'reading'|'connecting'|'structuring';until:number;chunk:number
  outline?:Outline;keep:string[];structure?:Structure;applied:Record<string,string>;error?:string};
 type Row={id:string;novel_id:string;rev:number;status:string;state:string};
 
-const draftFlows="'draft','scene_draft','chapter_draft','theatre_draft','theatre_revise','theatre_dialogue'";
+const draftFlows="'draft','desk_draft','scene_draft','chapter_draft','theatre_draft','theatre_revise','theatre_dialogue'";
 function conversation(novel:string,until:number){
  return db.prepare(`SELECT m.id,m.role,m.text,m.created_at,h.archived_at,m.chat_id,coalesce(h.card_name,m.scope) chat,
   (m.role='assistant' AND t.flow IN (${draftFlows})) draft

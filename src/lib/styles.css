@@ -84,6 +84,14 @@
   --rule:#745831;  --rule-blue:#382C25;
 }
 
+/* The living desk: one dark room in both themes, with weather behind the paper. */
+:root{
+  --desk-text:#FFFFFF; --desk-dim:#E3ECEB; --desk-line:rgba(255,255,255,.36); --desk-fill:rgba(255,255,255,.1); --desk-bar:#0B181B;
+  --desk-gold:#FFC46B; --desk-gold-ink:#2A1804; --desk-gold-soft:rgba(255,196,107,.34); --desk-dust:#FFD9A8;
+  --desk-calm:linear-gradient(#142730,#28454A); --desk-storm:linear-gradient(#54200F,#8F4219 62%,#A5571F);
+  --desk-night:radial-gradient(120% 90% at 50% 0,#22335A,#0D1528 70%); --desk-cold:linear-gradient(#1B3247,#40627A); --desk-warm:linear-gradient(#0F3A33,#2B6B57);
+}
+
 /* ─── Base ─────────────────────────────────────────────────────────────── */
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 *,*::before,*::after{box-sizing:inherit}

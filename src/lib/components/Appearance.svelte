@@ -1,5 +1,5 @@
 <script lang="ts">
- import {mode, preference, palette, palettes, choosePalette, setMode} from '$lib/appearance';
+ import {mode, preference, palette, palettes, choosePalette, setMode, quietDesk, setQuietDesk} from '$lib/appearance';
  const modes = ['light', 'dark', 'system'] as const;
 </script>
 
@@ -22,8 +22,10 @@
  {/each}
 </div>
 <p>Light and dark palettes are saved separately in this browser. System follows your device.</p>
+<label class="quiet"><input type="checkbox" checked={$quietDesk} on:change={e => setQuietDesk(e.currentTarget.checked)}/> Quiet desk. Turn off weather and motion at the living desk.</label>
 
 <style>
+ .quiet{display:flex;gap:9px;align-items:center;margin-top:14px;min-height:32px}
  .heading,.modes,.name,.sheet{display:flex;align-items:center}
  .heading,.name{justify-content:space-between}
  .heading{margin:18px 0 14px;gap:12px;flex-wrap:wrap}
