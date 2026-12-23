@@ -63,6 +63,16 @@ Check it with `node scripts/smoke-night.mjs`. To test a build without touching t
 
 Check it with `node scripts/smoke-board.mjs`.
 
+## The stack
+
+`/n/<novel>/stack` works across the whole book. Everything it proposes is a set of `change` slips, each holding one scene's prose or one card's body before and after. Keep writes the whole set in one transaction and refuses if any text differs from its `before`. Undo does the same against `after`. So a set lands whole or not at all.
+
+- **Check a fact** and **Carry a decision** share one pass. The light model reads every card and scene in pieces of about 60,000 characters and quotes the lines that matter. A quote that is not in the text is dropped. The strong model then sees only those lines, says which no longer fit, and rewrites them. The writer can leave any line out.
+- **Rewrite many scenes** does one sample, then waits for a yes. A scene that comes back with less than 60% of its words is asked for once more, then refused, and the scenes already done stay ready.
+- **Bring back lines** compares an earlier version with the scene in code. Chosen lines return beside their nearest surviving neighbour.
+
+Check it with `node scripts/smoke-stack.mjs`.
+
 ## Overused gestures
 
 Before each beat after the first, `overused` counts gestures such as hands, eyes and breath in the scene so far, and the writer is told to use the worn ones rarely. This came from two scenes written by a real model, where “show it in her hands” turned up in nearly every paragraph.
