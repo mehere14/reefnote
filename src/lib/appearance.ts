@@ -17,6 +17,13 @@ function save(key: string, value: string) {
  try { localStorage.setItem(key, value); } catch { /* Keep the live selection in memory. */ }
 }
 
+/** Turns off the desk's weather and motion. Devices that ask for less motion get this without the switch. */
+export const quietDesk = writable(false);
+export function setQuietDesk(on: boolean) {
+ quietDesk.set(on);
+ save('reef-quiet-desk', on ? '1' : '');
+}
+
 const choices = { light: 'Reef', dark: 'Reef' };
 function apply() {
  const pref = get(preference);
@@ -51,10 +58,11 @@ export function initAppearance() {
    const name = read('reef-palette-' + key);
    choices[key] = name && palettes[key].includes(name) ? name : 'Reef';
   }
+  quietDesk.set(read('reef-quiet-desk') === '1');
   apply();
  }
  function sync(event: StorageEvent) {
-  if (!event.key || event.key === 'novel-theme' || event.key.startsWith('reef-palette-')) restore();
+  if (!event.key || event.key === 'novel-theme' || event.key.startsWith('reef-palette-') || event.key === 'reef-quiet-desk') restore();
  }
  restore();
  system.addEventListener('change', apply);
