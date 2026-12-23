@@ -107,7 +107,7 @@ export function changedLines(before:string,after:string){
 /** Something on the night table. It is never part of the book until the writer keeps it as a card or a name. */
 export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review'|'found'|'voice'|'change';title:string;body:string;about?:string;from?:string[];
  clash?:string;chosen?:{card:string;was:string};sources?:{card:string;title:string;type:string;quote:string}[];
- facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[];
+ facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[];web?:WebAnswer;
  /** A beat in pencil on the board. `lane` is a card, and a chapter that does not exist yet has only a title. */
  lane?:string|null;chapter?:string|null;chapterTitle?:string;scene?:string;made?:{batch:string;beat:string;scene?:string;chapter?:string;lane?:string};
  notes?:BeatNote[];
@@ -115,6 +115,8 @@ export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'
  batch?:string;target?:string;before?:string;after?:string;whole?:boolean;swaps?:Swap[];found?:FoundLine[];decision?:boolean;queue?:string[]};
 export type Swap={find:string;replace:string;why:string;off?:boolean};
 export type FoundLine={card:string;title:string;type:string;quote:string;says:string;odd:boolean};
+/** Google's answer, shown as given. A part with no source is Google's word alone. */
+export type WebAnswer={parts:{text:string;sources:number[]}[];sources:{title:string;url:string}[];suggestions:string};
 export type BeatNote={beat:string;about:string;verdict:'weak'|'strong';why:string;fix:string};
 export type BoardBeat={id:string;title:string;body:string;lane:string|null;chapter:string;scene:{id:string;title:string}|null;pencil:boolean;written:boolean;note?:BeatNote};
 /** A plot pulled out of old chats. Points are numbered from 1, and paragraphs name the ones they came from. */
