@@ -74,15 +74,16 @@ async function suggest(kit:Kit,said:string){
  }));
  say(kit.novel,'assistant','Beats: '+list.map(b=>b.title).join(', '));
 }
+const wording=(b:{title:string;body:string})=>b.title+'\n'+b.body;
 async function review(kit:Kit){
  const beats=onBoard(kit.novel);
  if(beats.length<2)throw new CoreError(409,'There is not enough on the board to judge yet. Add a few beats first.');
  kit.status('Reading the whole structure');
  const reply=await strong(kit,reviewReply,getPrompt('preamble')+reviewPrompt,book(kit,'Judge the structure.')+'\n\nThe board:\n'+boardText(kit.novel));
  const find=new Map(beats.map(b=>[b.id,b]));
- const notes=reply.notes.flatMap(n=>{const b=find.get(n.beat);return b?[{...n,about:b.title+'\n'+b.body}]:[]});
+ const notes=reply.notes.flatMap(n=>{const b=find.get(n.beat);return b?[{...n,about:wording(b)}]:[]});
  for(const old of slipRows(kit.novel,"status='slip'"))if(old.kind==='review')mark(old.id,'aside');
- lay(kit,[{kind:'review',title:'The structure',body:reply.summary,notes}]);
+ lay(kit,[{kind:'review',title:'The structure',body:reply.summary,notes,judged:beats.map(wording)}]);
  say(kit.novel,'assistant',reply.summary);
 }
 const chunk=40000,most=20;
@@ -212,9 +213,12 @@ export function boardAction(novel:string,input:unknown){
 
 export function boardState(novel:string){
  const info=getNovel(novel) as any,g=grid(novel),{working,error,last}=progress(novel),chat=activeChat(novel,board);
- const slips=slipRows(novel,"status='slip'"),pencilled=pencil(novel),review=slips.filter(s=>s.kind==='review').at(-1);
- // A note about a beat that has been rewritten since no longer holds.
- const beats=[...kept(novel,g),...pencilled].map(b=>({...b,note:review?.notes?.find(n=>n.beat===b.id&&n.about===b.title+'\n'+b.body)}));
+ const slips=slipRows(novel,"status='slip'"),pencilled=pencil(novel),latest=slips.filter(s=>s.kind==='review').at(-1);
+ const all=[...kept(novel,g),...pencilled],now=new Set(all.map(wording)),judged=latest?.judged||latest?.notes?.map(n=>n.about)||[],still=judged.filter(j=>now.has(j)).length;
+ // A review of beats that have mostly gone is about another plot.
+ const review=latest&&(!judged.length||still*2>=judged.length)?latest:undefined;
+ // A note goes by the beat's words, so it survives Keep and Undo, and stops once the beat is rewritten.
+ const beats=all.map(b=>({...b,note:review?.notes?.find(n=>n.about===wording(b))}));
  const titles=new Map(g.candidates.map((c:any)=>[c.id,c])),used=[...new Set([...g.lanes.map(l=>l.card_id),...pencilled.flatMap(b=>b.lane?[b.lane]:[])])];
  const lastKept=slipRows(novel,"status='kept'").sort((a,b)=>(a.made?.batch||'')<(b.made?.batch||'')?-1:1).at(-1)?.made?.batch;
  const plot=db.prepare("SELECT id,status,payload FROM suggestions WHERE novel_id=? AND scope=? AND fingerprint LIKE 'pulled:%' AND status IN ('pending','accepted') ORDER BY created_at DESC,rowid DESC LIMIT 1").get(novel,board) as any;
@@ -225,7 +229,7 @@ export function boardState(novel:string){
  return {novel:{id:info.id,title:info.title},ready:!!getConfig(),working,error,
   reply:!laid&&messages[0]?.role==='assistant'&&!messages[0].text.startsWith('Notes from our last chat')?messages[0].text:'',
   chapters:[...g.chapters.map(c=>({id:c.id,title:c.title,number:c.number,pencil:false})),...[...new Set(pencilled.map(b=>b.chapter).filter(c=>c.startsWith(fresh)))].map((c,i)=>({id:c,title:c.slice(fresh.length),number:g.chapters.length+i+1,pencil:true}))],
-  lanes:used.flatMap(c=>titles.has(c)?[{id:c,title:(titles.get(c) as any).title}]:[]),candidates:g.candidates,beats,review:review?{id:review.id,body:review.body}:null,
+  lanes:used.flatMap(c=>titles.has(c)?[{id:c,title:(titles.get(c) as any).title}]:[]),candidates:g.candidates,beats,review:review?{id:review.id,body:review.body,changed:still<judged.length||all.length>judged.length&&!!latest?.judged}:null,
   aside:slipRows(novel,"status='aside'").filter(s=>s.kind==='beat').slice(-20).reverse(),lastKept:lastKept||'',next:next?{scene:next.scene!.id,title:next.scene!.title}:null,
   chats:(db.prepare('SELECT count(*) n FROM chats c WHERE c.novel_id=? AND c.scope!=? AND EXISTS(SELECT 1 FROM messages m WHERE m.chat_id=c.id)').get(novel,board) as any).n,plot:p?{id:plot.id,status:plot.status,title:p.title,...p.pulled as PulledPlot}:null};
 }
