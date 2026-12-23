@@ -50,7 +50,7 @@
 <svelte:head><title>Board · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="calm" quiet={calm||$quietDesk}/>
 <main class:quiet={calm||$quietDesk}>
- <header><b>{state?.novel.title||''}</b><nav aria-label="Board"><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/night">Night table</a><a href="/n/{novel}/desk">The page</a><a href="/n/{novel}/lanes">Full lanes</a></nav></header>
+ <header><b>{state?.novel.title||''}</b><nav aria-label="Board"><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/night">Night table</a><a href="/n/{novel}/desk">The page</a><a href="/n/{novel}/stack">Stack</a><a href="/n/{novel}/lanes">Full lanes</a></nav></header>
  <section class="ask" aria-label="What to do">
   <button disabled={!state?.ready||!!busy||working} on:click={()=>act({action:'beats'})}>Suggest beats</button>
   <button disabled={!state?.ready||!!busy||working||(state?.beats.length||0)<2} on:click={()=>act({action:'review'})}>Judge the structure</button>

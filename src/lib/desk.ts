@@ -105,12 +105,16 @@ export function changedLines(before:string,after:string){
 }
 
 /** Something on the night table. It is never part of the book until the writer keeps it as a card or a name. */
-export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review';title:string;body:string;about?:string;from?:string[];
+export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review'|'found'|'voice'|'change';title:string;body:string;about?:string;from?:string[];
  clash?:string;chosen?:{card:string;was:string};sources?:{card:string;title:string;type:string;quote:string}[];
  facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[];
  /** A beat in pencil on the board. `lane` is a card, and a chapter that does not exist yet has only a title. */
  lane?:string|null;chapter?:string|null;chapterTitle?:string;scene?:string;made?:{batch:string;beat:string;scene?:string;chapter?:string;lane?:string};
- notes?:BeatNote[]};
+ notes?:BeatNote[];
+ /** The stack. `found` is every line about one thing. `change` is one scene or card, before and after. `voice` is a rewrite still working down the pile. */
+ batch?:string;target?:string;before?:string;after?:string;whole?:boolean;swaps?:Swap[];found?:FoundLine[];decision?:boolean;queue?:string[]};
+export type Swap={find:string;replace:string;why:string;off?:boolean};
+export type FoundLine={card:string;title:string;type:string;quote:string;says:string;odd:boolean};
 export type BeatNote={beat:string;about:string;verdict:'weak'|'strong';why:string;fix:string};
 export type BoardBeat={id:string;title:string;body:string;lane:string|null;chapter:string;scene:{id:string;title:string}|null;pencil:boolean;written:boolean;note?:BeatNote};
 /** A plot pulled out of old chats. Points are numbered from 1, and paragraphs name the ones they came from. */
@@ -134,4 +138,43 @@ const gestures=['hand','finger','knuckle','palm','thumb','eye','gaze','jaw','bre
 /** Gestures a scene leans on. A rule such as “show it in her hands” otherwise turns up in every paragraph. */
 export function overused(text:string,limit=5){
  return gestures.flatMap(g=>{const n=text.match(new RegExp('\\b(?:fore)?'+g+'(?:e?s)?\\b','gi'))?.length||0;return n>=limit?[{word:g+'s',count:n}]:[]}).map(x=>x.word==='breaths'?{...x,word:'breath'}:x);
+}
+
+const level=(text:string)=>text.replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[–—]/g,'-').replace(/\u00a0/g,' ').toLowerCase();
+/** The words as they stand in the text, when a quote of them differs only in its quote marks or capitals. Empty when missing or not unique. */
+export function exactly(text:string,quote:string){
+ const wanted=quote.trim();
+ if(wanted&&text.split(wanted).length===2)return wanted;
+ const plainText=level(text),find=level(wanted),at=find?plainText.indexOf(find):-1;
+ return at<0||plainText.length!==text.length||plainText.indexOf(find,at+1)>=0?'':text.slice(at,at+find.length);
+}
+/** Lines of an earlier version that are gone, each with the line it used to follow. */
+export function lostLines(earlier:string,now:string){
+ const kept=new Set(paragraphs(now).flatMap(p=>sentences(p).map(s=>s.text.trim()))),lost:{paragraph:number;text:string}[]=[];
+ paragraphs(earlier).forEach((p,paragraph)=>{for(const s of sentences(p))if(s.text.trim()&&!kept.has(s.text.trim()))lost.push({paragraph,text:s.text.trim()})});
+ return lost;
+}
+/** Put chosen lost lines back where they stood: beside the nearest line of theirs that is still there. */
+export function bringBack(earlier:string,now:string,chosen:number[]){
+ const lost=lostLines(earlier,now),old=paragraphs(earlier).map(p=>sentences(p).map(s=>s.text.trim()).filter(Boolean)),taken=new Set(chosen.map(i=>lost[i]&&lost[i].paragraph+'|'+lost[i].text));
+ let text=now;
+ old.forEach((lines,at)=>{
+  const back=lines.filter(l=>taken.has(at+'|'+l));
+  if(!back.length)return;
+  if(!lines.some(l=>text.includes(l)&&!back.includes(l))){
+   // The whole paragraph went, so it returns as one, after the paragraph it used to follow.
+   for(let before=at-1;before>=0;before--)for(const l of [...old[before]].reverse()){
+    const start=text.indexOf(l);if(start<0)continue;
+    const end=text.indexOf('\n\n',start),cut=end<0?text.length:end;
+    text=text.slice(0,cut)+'\n\n'+back.join(' ')+text.slice(cut);return;
+   }
+   text=back.join(' ')+'\n\n'+text;return;
+  }
+  lines.forEach((l,i)=>{
+   if(!back.includes(l))return;
+   for(let j=i-1;j>=0;j--){const start=text.indexOf(lines[j]);if(start>=0){const end=start+lines[j].length;text=text.slice(0,end)+' '+l+text.slice(end);return}}
+   for(let j=i+1;j<lines.length;j++){const start=text.indexOf(lines[j]);if(start>=0&&!back.includes(lines[j])){text=text.slice(0,start)+l+' '+text.slice(start);return}}
+  });
+ });
+ return text;
 }
