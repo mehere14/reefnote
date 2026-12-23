@@ -9,7 +9,7 @@ import {getPrompt} from '../ai/prompts';
 import {getConfig} from '../ai/settings';
 import {chapterColumns} from '../lanes/chapters';
 import {createBeat,createLane,deleteLane,grid,groupScene,moveScene,placeBeat} from '../lanes/service';
-import {tableAt,type Kit} from './table';
+import {everyCard,openIdeas,tableAt,type Kit} from './table';
 
 export const board='board';
 const {jobs,slipRows,slip,lay,mark,change,say,begin,strong,light,progress}=tableAt(board);
@@ -29,7 +29,7 @@ const chapterKey=(s:Slip)=>s.chapter||fresh+(s.chapterTitle||'Untitled chapter')
 const routePrompt=`A novelist is looking at the board of their plot. Decide what they want. Return only JSON: {"kind":"beats|review|plot"}.
 "review" when they ask what is weak, whether it works, or for a judgement. "plot" when they ask to gather the plot from earlier chats. "beats" for everything else, and when unsure.`;
 const beatsPrompt=`
-Break the plot into beats for the board. A beat is one thing that changes. Follow what the novelist asked, fill the gaps that matter most, and keep what is already on the board. Never repeat a beat.
+Break the plot into beats for the board. Build it from what the cards say and what the novelist has been thinking about. Never put a different story in their place. A beat is one thing that changes. Follow what the novelist asked, fill the gaps that matter most, and keep what is already on the board. Never repeat a beat.
 Put each beat in a lane, which is a card it mostly belongs to, and in a chapter. Use an existing chapter's id where it fits, or null with a new chapter title. Beats that happen together share a chapter and the same scene title.
 Return only JSON, in story order: {"beats":[{"title":"two to seven words","what":"one to three plain sentences","lane":"card id from the lanes list, or null","chapter":"existing chapter id, or null","chapter_title":"title","scene":"scene title"}]}. At most twelve beats.`;
 const text=(max:number)=>z.string().trim().min(1).max(max);
@@ -59,7 +59,7 @@ const pencil=(novel:string):BoardBeat[]=>slipRows(novel,"status='slip'").filter(
 const onBoard=(novel:string)=>[...kept(novel),...pencil(novel)];
 const boardText=(novel:string,g=grid(novel))=>JSON.stringify({chapters:g.chapters.map(c=>({id:c.id,title:c.title})),lanes:g.candidates.map((c:any)=>({id:c.id,type:c.type,title:c.title})).slice(0,300),
  beats:onBoard(novel).map(b=>({id:b.id,title:b.title,what:b.body.slice(0,900),lane:b.lane,chapter:b.chapter,scene:b.scene?.title}))});
-const book=(kit:Kit,said:string)=>assemble(kit.novel,'outline','brainstorm',said,kit.c,1,true,false,[],undefined,board).text;
+const book=(kit:Kit,said:string)=>assemble(kit.novel,'outline','brainstorm',said,kit.c,1,true,false,[],undefined,board).text+everyCard(kit.novel)+openIdeas(kit.novel);
 
 async function suggest(kit:Kit,said:string){
  kit.status('Working out the beats');

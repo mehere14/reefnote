@@ -12,7 +12,7 @@ import type {Config} from './providers';
  */
 export const googleSearch='Google Search';
 export const canSearch=(c:Config|null)=>c?.provider==='google'&&!!c.apiKey;
-const instruction=`Search the web and answer the question for a novelist who needs it to be believable. Write short plain sentences, no headings, lists or Markdown.
+const instruction=`Search the web and answer the question for a novelist who needs it to be believable. Write short plain sentences, no headings, lists or Markdown, and no more than 150 words in all.
 First say what is true. Then name the weakest point for a story that relies on it. Then give two or three ways a story could make it hold.
 
 Question: `;
@@ -28,9 +28,10 @@ export function webAnswer(candidate:any):WebAnswer|null{
   if(at<0)at=sources.push({title:String(c.web.title||new URL(url).hostname).slice(0,240),url})-1;
   number.set(i,at+1);
  });
- const bytes=Buffer.from(text),ends=new Map<number,Set<number>>();
+ // A source is credited after its full stop, not before.
+ const bytes=Buffer.from(text),past=(end:number)=>{while(end<bytes.length&&'.,;:!?'.includes(String.fromCharCode(bytes[end])))end++;return end},ends=new Map<number,Set<number>>();
  for(const s of meta?.groundingSupports||[]){
-  const end=s?.segment?.endIndex,from=(s?.groundingChunkIndices||[]).flatMap((i:number)=>number.get(i)||[]);
+  const raw=s?.segment?.endIndex,end=Number.isInteger(raw)?past(raw):raw,from=(s?.groundingChunkIndices||[]).flatMap((i:number)=>number.get(i)||[]);
   if(!Number.isInteger(end)||end<=0||end>bytes.length||!from.length)continue;
   const set=ends.get(end)||new Set<number>();from.forEach((n:number)=>set.add(n));ends.set(end,set);
  }

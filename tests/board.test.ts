@@ -101,3 +101,19 @@ it('says plainly when there is nothing to work from',async()=>{
  const b=await book();
  expect((await b.run('plot')).error).toContain('no old chats');expect((await b.run('review')).error).toContain('not enough on the board');
 });
+
+it('is given what the cards say and the ideas still open, not just their titles',async()=>{
+ const b=await book();
+ const slip=(id:string,status:string,title:string)=>db.prepare("INSERT INTO suggestions(id,novel_id,origin,scope,action,payload,what,why,preview,fingerprint,status,created_at) VALUES(?,?,'ai','night','create_card',?,'','','',?,?,1)").run(id+b.id,b.id,JSON.stringify({kind:'idea',title,body:'The church hid it.'}),'slip:'+id+b.id,status);
+ slip('open','slip','The struck bell');slip('gone','aside','The refused idea');
+ asked=[];await b.run('beats');
+ const sent=asked.at(-1)!.content;
+ expect(sent).toContain('“Ines Marrow”: Keeps the light.');expect(sent).toContain('“Tam Marrow”: Owes money.');
+ expect(sent).toContain('The struck bell: The church hid it.');expect(sent).not.toContain('The refused idea');
+});
+it('shares the room fairly when there are many cards',async()=>{
+ const {everyCard}=await import('../src/lib/server/desk/table'),b=await book();
+ for(let i=0;i<60;i++)await json('POST',b.root+'/cards',{type:'setting',title:'Place '+i,body:'x'.repeat(3000)});
+ const text=everyCard(b.id);
+ expect(text.length).toBeLessThan(30000);expect(text).toContain('“Place 59”');expect(text.indexOf('Ines Marrow')).toBeLessThan(text.indexOf('Place 0'));
+});

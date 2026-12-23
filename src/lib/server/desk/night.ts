@@ -11,7 +11,7 @@ import {researchTool,usableResults} from '../ai/research-tool';
 import {getConfig} from '../ai/settings';
 import {recall,recalledText} from '../ai/theatre-recall';
 import {noticeChanges} from './draft';
-import {tableAt,type Kit} from './table';
+import {everyCard,tableAt,type Kit} from './table';
 
 /** The night table keeps its own chat for each book. */
 export const night='night';
@@ -30,7 +30,7 @@ const action=z.discriminatedUnion('action',[
  z.object({action:z.literal('stop')}),
 ]);
 const {jobs,slipRows,slip,lay,mark,change,say,begin,strong,light,progress}=tableAt(night);
-const book=(kit:Kit,said:string)=>assemble(kit.novel,'premise','brainstorm',said,kit.c,1,true,false,[],undefined,night).text;
+const book=(kit:Kit,said:string)=>assemble(kit.novel,'premise','brainstorm',said,kit.c,1,true,false,[],undefined,night).text+everyCard(kit.novel);
 const table=(novel:string)=>JSON.stringify({on_the_table:slipRows(novel,"status='slip'").filter(s=>s.kind==='idea').slice(-12).map(s=>({title:s.title,idea:s.body})),set_aside:slipRows(novel,"status='aside'").filter(s=>s.kind==='idea').slice(-20).map(s=>s.title)});
 
 const routePrompt=`A novelist is thinking out loud. Decide what they want. Return only JSON: {"kind":"ideas|names|answer|check","subject":"..."}.
