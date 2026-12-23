@@ -118,7 +118,7 @@ it('spots names a reader could confuse',()=>{
 
 const googleReply=(grounded=true)=>({candidates:[{finishReason:'STOP',content:{parts:[{text:'Hmm.',thought:true},{text:'It’s true. Dull, though.'}]},
  ...(grounded?{groundingMetadata:{searchEntryPoint:{renderedContent:'<p>try this</p>'},groundingChunks:[{web:{uri:'https://example.com/a',title:'A'}},{web:{uri:'javascript:alert(1)',title:'bad'}}],
-  groundingSupports:[{segment:{endIndex:Buffer.byteLength('It’s true.')},groundingChunkIndices:[0,1]}]}}:{})}],usageMetadata:{promptTokenCount:9,candidatesTokenCount:5}});
+  groundingSupports:[{segment:{endIndex:Buffer.byteLength('It’s true')},groundingChunkIndices:[0,1]}]}}:{})}],usageMetadata:{promptTokenCount:9,candidatesTokenCount:5}});
 it('asks Google only the question, ties each sentence to its source, and keeps the answer away from the model',async()=>{
  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('ai',?)").run(JSON.stringify({provider:'google',modelWrite:'writer',modelStruct:'light',apiKey:'test-key'}));
  const b=await book();await b.think('Think.');

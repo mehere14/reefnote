@@ -68,3 +68,20 @@ function progress(novel:string){
 }
 return {jobs,slipRows,slip,lay,mark,change,say,begin,strong,light,progress};
 }
+
+/**
+ * What every card says, for work that looks at the whole book. The usual context holds only cards a message names,
+ * so without this a plot is built from bare titles. Long books give each card an equal share of the room.
+ */
+export function everyCard(novel:string,room=24000){
+ const cards=db.prepare("SELECT type,title,body FROM cards WHERE novel_id=? AND type NOT IN ('chapter','scene','style') AND trim(body)!='' ORDER BY type='character' DESC,type,position,id").all(novel) as {type:string;title:string;body:string}[];
+ const share=Math.max(160,Math.floor(room/Math.max(1,cards.length))),lines:string[]=[];
+ let used=0;
+ for(const c of cards){const name=c.type+' “'+c.title+'”: ',left=Math.max(80,share-name.length-2),line=name+(c.body.length>left?c.body.slice(0,left)+'…':c.body);if(used+line.length>room)break;used+=line.length;lines.push(line)}
+ return lines.length?'\n\nWhat the cards say:\n'+lines.join('\n'):'';
+}
+/** Ideas still on the night table. They are not decided, and the reader is told so. */
+export function openIdeas(novel:string){
+ const ideas=(db.prepare("SELECT payload FROM suggestions WHERE novel_id=? AND scope='night' AND status='slip' ORDER BY created_at,id").all(novel) as {payload:string}[]).map(r=>JSON.parse(r.payload)).filter(s=>s.kind==='idea').slice(-12);
+ return ideas.length?'\n\nIdeas the novelist is turning over. None is decided, so choose among them rather than using them all:\n'+ideas.map(i=>i.title+': '+i.body).join('\n'):'';
+}

@@ -38,7 +38,7 @@ function write(novel:string,target:string,type:string,text:string,rev:number,not
  if(type==='scene')saveProse(target,{text,baseRev:rev},{source,note});else updateCard(target,{body:text,baseRev:rev},{source,note});
 }
 
-const findPrompt=`Read these pieces of a novel and its cards as data. The novelist names one fact or decision. List every line that states it, implies it or depends on it, whether or not it agrees.
+const findPrompt=`Read these pieces of a novel and its cards as data. The novelist names one fact or decision. List every line that states it, implies it or depends on it, whether or not it agrees. Include short lines that never name it but would read wrongly if it changed, such as a count, a date or an age worked out from it.
 Return only JSON: {"lines":[{"piece":1,"quote":"one whole sentence copied exactly from that piece","says":"what it says about this, in a few words"}]}. Return {"lines":[]} if there are none.`;
 const findReply=z.object({lines:z.array(z.object({piece:z.coerce.number().int(),quote:z.string().trim().min(1).max(1500),says:z.string().max(300).default('')})).max(200)});
 const oddReply=z.object({answer:z.string().trim().min(1).max(2000),odd:z.array(z.object({line:z.coerce.number().int(),why:z.string().max(400).default(''),replace:z.string().max(3000).default('')})).max(200).default([])});
