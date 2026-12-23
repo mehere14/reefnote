@@ -110,7 +110,7 @@ export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'
  facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[];web?:WebAnswer;
  /** A beat in pencil on the board. `lane` is a card, and a chapter that does not exist yet has only a title. */
  lane?:string|null;chapter?:string|null;chapterTitle?:string;scene?:string;made?:{batch:string;beat:string;scene?:string;chapter?:string;lane?:string};
- notes?:BeatNote[];
+ notes?:BeatNote[];/** Every beat a review read, as it was worded then. */judged?:string[];
  /** The stack. `found` is every line about one thing. `change` is one scene or card, before and after. `voice` is a rewrite still working down the pile. */
  batch?:string;target?:string;before?:string;after?:string;whole?:boolean;swaps?:Swap[];found?:FoundLine[];decision?:boolean;queue?:string[]};
 export type Swap={find:string;replace:string;why:string;off?:boolean};

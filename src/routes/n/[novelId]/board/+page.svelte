@@ -7,7 +7,7 @@
  import DeskRoom from '$lib/components/DeskRoom.svelte';
 
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;chapters:{id:string;title:string;number:number;pencil:boolean}[];
-  lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];review:{id:string;body:string}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
+  lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
  const novel=$page.params.novelId!,path='/novels/'+novel;
  let state:State|undefined,said='',busy='',problem='',status='',open='',moving='',lane='',chapter='',dragging='',over='',lit:number[]=[],calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined;
  $: pencil=state?.beats.filter(b=>b.pencil)||[];
@@ -58,7 +58,7 @@
   {#if state?.next}<a href="/n/{novel}/desk?scene={state.next.scene}">Write the next one: {state.next.title}</a>{/if}
  </section>
  {#if state?.reply&&!working}<p class="reply">{state.reply}</p>{/if}
- {#if state?.review}<section class="paper review" aria-label="The structure"><h2>The structure</h2><p>{state.review.body}</p><p class="small">Nothing was changed. Faint beats are the weak ones, and beats with a gold edge are strong. Open one to see why.</p><button disabled={!!busy} on:click={()=>act({action:'drop',id:state?.review?.id},'Cleared.')}>Clear this</button></section>{/if}
+ {#if state?.review}<section class="paper review" aria-label="The structure"><h2>The structure</h2><p>{state.review.body}</p><p class="small">{state.review.changed?'The board has changed since this was written.':'Nothing was changed.'} Faint beats are the weak ones, and beats with a gold edge are strong. Open one to see why.</p><button disabled={!!busy} on:click={()=>act({action:'drop',id:state?.review?.id},'Cleared.')}>Clear this</button></section>{/if}
  {#if pencil.length}<div class="keepbar"><span>{pencil.length} {pencil.length===1?'beat':'beats'} in pencil</span><button class="yes" disabled={!!busy||working} on:click={()=>keep(pencil.map(b=>b.id))}>Keep all</button></div>{/if}
  {#if state&&!state.beats.length&&!working}<p class="reply">The board is empty. Suggest beats, or say what happens in your story and it will break it down.</p>{/if}
  {#if state?.beats.length}

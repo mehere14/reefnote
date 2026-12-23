@@ -117,3 +117,14 @@ it('shares the room fairly when there are many cards',async()=>{
  const text=everyCard(b.id);
  expect(text.length).toBeLessThan(30000);expect(text).toContain('“Place 59”');expect(text.indexOf('Ines Marrow')).toBeLessThan(text.indexOf('Place 0'));
 });
+
+it('keeps a review through Keep, says when the board has moved on, and drops it once its beats are gone',async()=>{
+ const b=await book();let s=await b.run('beats');const first=s.beats[0];
+ answers['Judge the structure']=()=>({summary:'The middle sags.',notes:[{beat:first.id,verdict:'strong',why:'It starts everything.',fix:''}]});
+ s=await b.run('review');expect(s.review.changed).toBe(false);
+ await b.act({action:'keep',ids:s.beats.map((x:any)=>x.id)});s=await b.state();
+ expect(s.review.changed).toBe(false);expect(s.beats.find((x:any)=>x.title==='Nine bells').note.verdict).toBe('strong');
+ await b.act({action:'undo-keep',batch:s.lastKept});s=await b.state();expect(s.review.changed).toBe(false);
+ await b.act({action:'drop',id:s.beats[2].id});s=await b.state();expect(s.review.changed).toBe(true);
+ await b.act({action:'drop',id:s.beats[1].id});s=await b.state();expect(s.review).toBeNull();expect(s.beats[0].note).toBeUndefined();
+});
