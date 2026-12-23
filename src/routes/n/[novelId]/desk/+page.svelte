@@ -5,12 +5,13 @@
  import {api} from '$lib/api';
  import {quietDesk} from '$lib/appearance';
  import {renderProse} from '$lib/markdown';
- import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Mood,type Tie} from '$lib/desk';
+ import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Fork,type Mood,type Strike,type Tie} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
  import DeskReader from '$lib/components/DeskReader.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
- type Draft={id:string;turn:string;status:string;text:string;mood?:Mood;undoable:boolean};
+ type Note={text:string;beat:number;used?:boolean};
+ type Draft={id:string;turn:string;status:string;text:string;mood?:Mood;undoable:boolean;marks:string[];back:string;strikes:Strike[];notes:Note[];forks:Fork[];paused:boolean};
  type State={novel:{id:string;title:string};ready:boolean;scenes:{id:string;title:string;chapter:string|null;words:number;pencil:boolean}[];
   scene:{id:string;title:string;body:string;chapter:string|null;beats:{id:string;title:string;body:string}[];prose:string;words:number}|null;
   turn?:{id:string;status:string;error:string|null}|null;draft?:Draft|null;changes?:DeskChange[];read?:DeskCard[];chat?:{messages:number;notes:string}};
@@ -20,6 +21,7 @@
  let read:DeskCard[]=[],arrived=0,mood:Mood='calm',log:string[]=[];
  let brought:{id:string;type:string;title:string;line:string}[]=[];
  let lit='',flash='',saved=false,clash='',reading=false,opened:any=null,openedDialog:HTMLDialogElement|undefined,chats:any[]|null=null;
+ let job='',forks:Fork[]=[],notes:Note[]=[],strikes:Strike[]=[],editing:string|null=null,at=-1,why='',whyOpen=false;
  let source:EventSource|undefined,sheet:HTMLElement|undefined,desk:HTMLElement|undefined,sideL:HTMLElement|undefined,sideR:HTMLElement|undefined;
  let follow=true,threads:{id:string;d:string}[]=[],wide=true,calm=false,dead=false,timers:ReturnType<typeof setTimeout>[]=[],flashTimer:ReturnType<typeof setTimeout>|undefined;
 
@@ -30,7 +32,16 @@
  $: partial=!writing&&draft?.status==='drafting';
  $: kept=!!draft&&draft.status==='accepted'&&draft.undoable;
  $: onPage=writing?text:saved||!draft||!(pencil||partial)?scene?.prose||'':draft.text;
- $: blocks=paragraphs(onPage.replace(/^\s*## Draft\s*/i,'')).map(p=>sentences(p));
+ $: raw=paragraphs(onPage.replace(/^\s*## Draft\s*/i,''));
+ $: blocks=raw.map(p=>sentences(p));
+ $: written=pencil||!partial&&!!scene?.prose.trim();
+ $: failed=!writing&&state?.turn?.status==='error';
+ $: stopped=failed&&(draft?.paused||state?.turn?.error==='Stopped.');
+ $: asking=writing?forks.find(f=>!f.answer):undefined;
+ $: marks=new Set(!writing&&!saved&&pencil?draft?.marks:[]);
+ $: struck=new Map((writing?strikes:[]).map(h=>[sentences(h.new)[0]?.text,h.line]));
+ $: hits=writing?strikes:saved?[]:draft?.strikes||[];
+ $: react=pencil&&!saved&&!writing&&editing===null;
  $: visibleRead=read.slice(0,arrived);
  $: ties=saved?[]:nameTies(onPage,visibleRead);
  $: quotes=saved?[]:changes.map(c=>quoteTie(onPage,c.id,c.quote)).filter((t):t is Tie=>!!t);
@@ -74,7 +85,7 @@
   await tick();place();
  }
  async function open(id:string){
-  stop();text='';log=[];status='';problem='';saved=false;follow=true;mood='calm';known=new Set();chats=null;
+  stop();text='';log=[];editing=null;at=-1;status='';problem='';saved=false;follow=true;mood='calm';known=new Set();chats=null;
   await run('Opening the scene…',async()=>{
    await load(id);
    replaceState('?scene='+id,{});
@@ -85,7 +96,7 @@
  function describe(){
   if(!state?.scene){status='';return}
   if(!state.ready)status='Add an AI provider in Settings to write here.';
-  else if(partial||state.draft?.status==='drafting')status='The finished part is safe. Try again picks up from the last whole beat.';
+  else if(partial||state.draft?.status==='drafting')status=draft?.paused?'Paused. Carry on picks up from the last sentence.':'The finished part is safe. Try again picks up from the last whole beat.';
   else if(pencil||state.draft&&['pending','stale'].includes(state.draft.status))status='This scene is in pencil. Nothing in your book has changed yet.';
   else if(state.scene.prose.trim())status='This is your saved scene. Ask for a new version and it will stay until you keep the new one.';
   else status='Say how you want this scene, or just press Write.';
@@ -98,16 +109,24 @@
  function stop(){source?.close();source=undefined;timers.forEach(clearTimeout);timers=[]}
 
  function watch(id:string){
-  stop();writing=true;saved=false;
+  stop();writing=true;saved=false;job=id;editing=null;at=-1;
   const es=source=new EventSource('/api/turns/'+id+'/stream');
   const on=(name:string,fn:(data:any)=>void)=>es.addEventListener(name,e=>{if(source!==es)return;const raw=(e as MessageEvent).data;fn(raw===undefined?undefined:JSON.parse(raw))});
   // Joining, or joining again after a lost connection, replays the job from its start.
-  es.onopen=()=>{text='';base='';log=[];known=new Set();status='Gathering what this scene needs'};
+  es.onopen=()=>{text='';base='';log=[];known=new Set();forks=[];notes=[];strikes=[];status='Gathering what this scene needs'};
   on('read',cards=>{arrive(cards,!text);log=[...log,'Read '+cards.map((c:DeskCard)=>c.title).join(', ')]});
   on('progress',d=>{if(d?.message){status=d.message;log=[...log,d.message]}});
   on('text',delta=>{text+=delta;if(follow)void tick().then(toEnd)});
   on('checkpoint',c=>{text=base=c.text});
   on('restart',()=>{text=base});
+  on('rule',d=>{log=[...log,'Learned a rule: '+d.rule]});
+  on('note',n=>{notes=[...notes,n]});
+  on('fork',f=>{
+   forks=[...forks.filter(x=>x.id!==f.id),f];
+   status=f.answer?'Going on with: '+f.answer:'It needs one choice from you before it goes on';
+   if(!f.answer&&follow)void tick().then(toEnd);
+  });
+  on('strike',h=>{strikes=[...strikes,h];if(text.includes(h.line))text=text.replace(h.line,()=>h.new);status='Changed a line that broke a rule of yours';log=[...log,'Changed a line for your rule: '+h.rule]});
   on('mood',m=>{mood=m});
   on('written',()=>{status='The scene is done. Looking for anything new for your cards';log=[...log,'Finished the scene']});
   on('done',()=>finish(id));
@@ -124,20 +143,37 @@
   problem=message||(state?.turn?.id===id&&state.turn.status==='done'&&state.turn.error)||'';
   const count=state?.changes?.length||0;
   if(count)log=[...log,'Noticed '+count+(count===1?' card change':' card changes')];
-  if(pencil)status='Done. Keep the scene if you like it, or ask for it another way.';else describe();
+  const late=notes.filter(n=>n.used===false).map(n=>n.text).join(' ');
+  if(late&&pencil&&!said.trim()){said=late;status='Your last note came as the writing ended. Press Change it to use it.'}
+  else if(pencil)status='Done. Keep the scene if you like it, or ask for it another way.';else describe();
  }
- async function send(){
-  if(!scene||writing||busy)return;
-  const words=said.trim(),cards=brought.map(c=>c.id),target=scene.id;
-  follow=true;
+ /** While it writes, words are a note or an answer. Afterwards they change the page in place, unless a fresh scene is asked for. */
+ async function send(fresh=false,passage=''){
+  if(!scene||busy)return;
+  const words=(passage?why:said).trim(),cards=brought.map(c=>c.id),target=scene.id;
+  if(writing){if(words)await tellIt(words);return}
+  follow=!written||fresh||!words;
   await run('Getting ready…',async()=>{
-   const {turnId}=await api(path,'POST',{action:'write',scene:target,text:words,cards});
-   said='';text='';arrived=0;read=[];mood='calm';log=words?['You asked: '+words]:[];
+   const change=written&&words&&!fresh;
+   const {turnId}=await api(path,'POST',{action:change?'revise':'write',scene:target,text:words,cards,...(passage?{passage}:{})});
+   if(!passage)said='';
+   why='';whyOpen=false;text=change?onPage:'';arrived=0;read=[];mood='calm';log=words?['You asked: '+words]:[];
    watch(turnId);
   });
  }
- const again=()=>run('Trying again…',async()=>{follow=true;const {turnId}=await api(path,'POST',{action:'again',turn:draft?.status==='drafting'?draft.turn:state?.turn?.id});watch(turnId)});
- const halt=()=>run('Stopping…',()=>api(path,'POST',{action:'stop',turn:state?.turn?.id&&source?new URL(source.url).pathname.split('/')[3]:''}));
+ const tellIt=(words:string,fork?:string)=>run('Passing that on…',async()=>{
+  const heard=await api(path,'POST',{action:'tell',turn:job,text:words,fork:fork||asking?.id});
+  if(!fork)said='';
+  if(heard.kind==='note')status=heard.used?'Noted. It is used from the next beat.':'Noted. This is the last beat, so you can use it when the scene is done.';
+ });
+ /** Reactions rework the pencil only, and each one can be taken back. */
+ const rework=(label:string,body:object,done:string)=>run(label,async()=>{
+  const result=await api(path,'POST',{id:draft?.id,...body});
+  at=-1;editing=null;await load(scene?.id);
+  status=done+(result.offered?' There is a rule for you to look at on the right.':'');
+ });
+ const again=()=>run('Trying again…',async()=>{follow=true;const {turnId}=await api(path,'POST',{action:'again',turn:state?.turn?.id});watch(turnId)});
+ const halt=()=>run('Pausing…',()=>api(path,'POST',{action:'stop',turn:job}));
  async function settle(action:'keep'|'return'|'undo',id:string,done:string,force=false){
   await run('Saving…',async()=>{
    try{
@@ -256,23 +292,37 @@
    {#if scene.body||scene.beats.length}<div class="plan">{#if scene.body}<Markdown text={scene.body}/>{/if}{#if scene.beats.length}<ol>{#each scene.beats as b}<li><b>{b.title}.</b>{#if b.body}{" "+b.body}{/if}</li>{/each}</ol>{/if}</div>{/if}
    {#if saved}<p class="note">This is your saved scene. The new one is still in pencil.</p>{/if}
    <div class="prose" class:pencil={!saved&&(writing||pencil||partial)}>
-    {#each blocks as block,p}<p>{#each block as s,i}{@const tie=tiedAt.get(p+':'+i)}{#if tie}<mark data-tie={tie.join(' ')} class:hot={tie.includes(lit)||tie.includes(flash)}>{@html renderProse(s.text)}</mark>{:else}{@html renderProse(s.text)}{/if}{s.gap}{/each}</p>{/each}
-    {#if writing&&!text}<p class="note">The first lines are on their way.</p>{/if}
-    {#if !writing&&!blocks.length}<p class="note">Nothing written yet.</p>{/if}
+    {#if editing!==null}<label><span class="sr">Edit the scene</span><textarea class="edit" bind:value={editing}></textarea></label>{:else}
+    {#each blocks as block,p}<div class="para" class:on={at===p}><p>{#each block as s,i}{@const tie=tiedAt.get(p+':'+i)}{@const old=struck.get(s.text)}{#if old}<del>{@html renderProse(old)}</del>{' '}{/if}{#if tie}<mark data-tie={tie.join(' ')} class:hot={tie.includes(lit)||tie.includes(flash)}>{@html renderProse(s.text)}</mark>{:else if old||marks.has(s.text)}<ins>{@html renderProse(s.text)}</ins>{:else}{@html renderProse(s.text)}{/if}{s.gap}{/each}</p>
+     {#if react}<button class="dots" aria-label="React to paragraph {p+1}" aria-expanded={at===p} on:click={()=>{at=at===p?-1:p;whyOpen=false;why=''}}>⋯</button>
+      {#if at===p}<div class="react">
+       <button disabled={!!busy} on:click={()=>rework('Saving that as an example…',{action:'more',passage:raw[p]},'Saved. New scenes will learn from that passage.')}>More like this</button>
+       <button disabled={!!busy} on:click={()=>rework('Cutting it…',{action:'cut',passage:raw[p]},'Cut.')}>Cut it</button>
+       <button aria-expanded={whyOpen} on:click={()=>whyOpen=!whyOpen}>Tell it why</button>
+       {#if whyOpen}<form class="why" on:submit|preventDefault={()=>send(false,raw[p])}><input aria-label="What is wrong with this paragraph?" placeholder="What is wrong with it?" bind:value={why}/><button class="yes" disabled={!!busy||!why.trim()}>Rewrite it</button></form>{/if}
+      </div>{/if}{/if}</div>{/each}{/if}
+    {#if asking}{@const q=asking}<div class="fork" role="group" aria-label="A choice for you"><b>{q.question}</b><div>{#each q.options as option}<button disabled={!!busy} on:click={()=>tellIt(option,q.id)}>{option}</button>{/each}</div><small>Or answer in your own words below.</small></div>{/if}
+    {#if writing}{#each notes as n}<p class="note pin">Your note: {n.text}</p>{/each}{/if}
+    {#if writing&&!text&&!asking}<p class="note">The first lines are on their way.</p>{/if}
+    {#if !writing&&!blocks.length&&editing===null}<p class="note">Nothing written yet.</p>{/if}
    </div>
-   {#if !writing&&draft}
+   {#if hits.length&&!writing}<details open><summary>Lines it changed for your rules</summary><ul>{#each hits as h}<li><del>{h.line}</del> {h.new} <small>{h.rule}</small></li>{/each}</ul></details>{/if}
+   {#if editing!==null&&draft}<div class="verdict"><button class="yes" disabled={!!busy||!editing.trim()} on:click={()=>rework('Saving your edits…',{action:'edit',from:draft?.text,text:editing},'Your edits are in the pencil version.')}>Done editing</button><button disabled={!!busy} on:click={()=>editing=null}>Leave it as it was</button></div>
+   {:else if !writing&&draft}
     <div class="verdict">
      {#if clash===draft.id||draft.status==='stale'}<p>You changed this scene after the draft began. Your saved words are untouched. Compare them, then choose.</p>{/if}
-     {#if partial}<button class="yes" disabled={!!busy} on:click={again}>Try again</button><button disabled={!!busy} on:click={()=>saved=!saved}>{saved?'Show the unfinished one':'Show the saved scene'}</button>
+     {#if partial}<button class="yes" disabled={!!busy} on:click={again}>{stopped?'Carry on':'Try again'}</button><button disabled={!!busy} on:click={()=>saved=!saved}>{saved?'Show the unfinished one':'Show the saved scene'}</button>
      {:else if pencil}
       <button class="yes" disabled={!!busy} on:click={()=>settle('keep',draft.id,'Kept. It is part of your book now.',clash===draft.id||draft.status==='stale')}>{clash===draft.id||draft.status==='stale'?'Keep the new one anyway':'Keep this scene'}</button>
       <button disabled={!!busy} on:click={()=>settle('return',draft.id,'Handed back. Your saved scene is as it was.')}>Hand it back</button>
       {#if scene.prose.trim()}<button disabled={!!busy} on:click={()=>{saved=!saved;toTop()}}>{saved?'Show the new one':'Show the saved scene'}</button>{/if}
      {:else if draft.undoable}<span>{draft.status==='accepted'?'In your book.':'You handed the last version back.'}</span><button disabled={!!busy} on:click={()=>settle('undo',draft.id,draft.status==='accepted'?'Undone. Your earlier text is back, and this version is in pencil again.':'Back in pencil.')}>{draft.status==='accepted'?'Undo':'Bring it back'}</button>
       {#if draft.status==='accepted'&&next}<button class="yes" disabled={!!busy} on:click={()=>open(next.id)}>Next scene</button>{/if}{/if}
+     {#if react}<button disabled={!!busy} on:click={()=>{at=-1;editing=draft?.text||''}}>Edit the words</button>{#if draft.back}<button disabled={!!busy} on:click={()=>rework('Taking it back…',{action:'back'},'Taken back.')}>Take back: {draft.back.toLowerCase()}</button>{/if}{/if}
+     {#if failed&&!partial}<button disabled={!!busy} on:click={again}>{stopped?'Carry on':'Try again'}</button>{/if}
      <span class="words">{words.toLocaleString()} words</span>
     </div>
-   {:else if !writing&&state?.turn?.status==='error'}<div class="verdict"><button class="yes" disabled={!!busy} on:click={again}>Try again</button></div>{/if}
+   {:else if failed}<div class="verdict"><button class="yes" disabled={!!busy} on:click={again}>{stopped?'Carry on':'Try again'}</button></div>{/if}
    {#if state?.chat?.notes}<details><summary>Notes from the last chat</summary><Markdown text={state.chat.notes}/></details>{/if}
    {#if log.length}<details><summary>Everything it did</summary><ul>{#each log as line}<li>{line}</li>{/each}</ul></details>{/if}
    {#if chats}<div class="chats"><h2>Earlier chats about this scene</h2>{#each chats as c}<button disabled={writing||!!busy} on:click={()=>resume(c.id)}><span>{c.preview||'Notes only'}</span><small>{new Date(c.created_at).toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})} · {c.message_count} messages</small></button>{:else}<p class="note">There are none yet.</p>{/each}</div>{/if}
@@ -300,11 +350,12 @@
   {#if waiting>3}<button class="all" disabled={!!busy} on:click={keepAll}>Keep all {waiting}</button>{/if}
  </aside>
 
- <form on:submit|preventDefault={send}>
+ <form class="talk" on:submit|preventDefault={()=>send()}>
   <p class="status" role="status">{busy||status}</p>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-  <textarea rows="1" aria-label="Talk to the Co-writer" placeholder={writing?'It is writing. You can ask for changes when it finishes.':scene?.prose.trim()||pencil?'How should the next version be different?':'Say how you want this scene, or just press Write'} bind:value={said} disabled={!scene} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
-  {#if writing}<button type="button" class="alt" disabled={!!busy} on:click={halt}>Stop</button>{:else}<button class="go" disabled={!scene||!!busy||!state?.ready}>Write</button>{/if}
+  <textarea rows="1" aria-label="Talk to the Co-writer" placeholder={asking?'Or answer in your own words':writing?'Add a note. It is used from the next beat':written?'What should change?':'Say how you want this scene, or just press Write'} bind:value={said} disabled={!scene||editing!==null} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
+  <div class="acts">{#if writing}<button type="button" disabled={!!busy} on:click={halt}>Pause</button>{#if said.trim()}<button class="go" disabled={!!busy}>{asking?'Answer':'Add note'}</button>{/if}
+  {:else}{#if written&&said.trim()}<button type="button" disabled={!!busy||!state?.ready||editing!==null} on:click={()=>send(true)}>Write it fresh</button>{/if}<button class="go" disabled={!scene||!!busy||!state?.ready||editing!==null}>{written?said.trim()?'Change it':'Write it again':'Write'}</button>{/if}</div>
  </form>
  <svg class="threads" aria-hidden="true">{#each threads as t (t.id)}<path d={t.d} pathLength="1"/>{/each}</svg>
 </main>
@@ -357,12 +408,22 @@
  .verdict button.yes{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
  .sheet details{border-top:1px solid var(--line);padding:6px 0}.sheet summary{min-height:40px;line-height:40px;font-size:14px}.sheet details li{margin-bottom:5px;color:var(--dim)}
  .chats h2{font:600 17px var(--serif)}.chats button{display:block;width:100%;text-align:left;border:1px solid var(--line);background:none;border-radius:var(--radius);padding:12px 14px;margin-bottom:8px}.chats span{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.chats small{color:var(--dim)}
- form{grid-column:1/-1;margin:0;padding:10px 0 14px;background:var(--desk-bar);box-shadow:0 0 0 100vmax var(--desk-bar);clip-path:inset(0 -100vmax);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;z-index:3}
- form p{grid-column:1/-1;margin:0}.status{color:var(--desk-dim);min-height:22px}.problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
+ .talk{grid-column:1/-1;margin:0;padding:10px 0 14px;background:var(--desk-bar);box-shadow:0 0 0 100vmax var(--desk-bar);clip-path:inset(0 -100vmax);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;z-index:3}
+ .talk p{grid-column:1/-1;margin:0}.status{color:var(--desk-dim);min-height:22px}.problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}
  textarea::placeholder{color:var(--desk-dim);opacity:1}
- form button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}
- form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
+ .talk button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}
+ .talk .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
+ .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+ del{color:var(--dim);text-decoration-thickness:2px}ins{text-decoration:underline;text-decoration-color:var(--accent);text-decoration-thickness:2px;text-underline-offset:5px}
+ .para{position:relative}.para.on p{background:var(--desk-gold-soft);box-shadow:0 0 0 8px var(--desk-gold-soft);border-radius:2px}
+ .dots{position:absolute;right:-48px;top:-4px;width:40px;height:40px;border:0;border-radius:20px;background:none;color:var(--dim);font-size:20px;line-height:1}
+ .dots:hover,.dots[aria-expanded=true]{background:var(--soft);color:var(--accent)}
+ .react{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}.react button,.fork button{min-height:44px;border:1px solid var(--line);border-radius:22px;background:var(--paper);color:var(--accent);padding:0 16px;font-weight:600;font-size:15px}
+ .why{display:flex;gap:8px;flex:1 0 100%}.why input{flex:1;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:22px;padding:0 16px;background:var(--paper);color:var(--ink);font:16px var(--ui)}.why .yes{background:var(--accent);color:var(--accent-ink)}
+ .fork{border:2px solid var(--desk-gold);border-radius:var(--radius);padding:18px 20px;margin:24px 0}.fork b{font:600 21px/1.35 var(--serif)}.fork div{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 10px}.fork button{text-align:left;padding:8px 18px}.fork small{color:var(--dim);font-size:14px}
+ .pin{border-left:3px solid var(--desk-gold);padding-left:14px}
+ .edit{display:block;width:100%;min-height:60vh;field-sizing:content;max-height:none;border:1px solid var(--line);border-radius:var(--radius);background:var(--paper);color:var(--ink);caret-color:var(--ink);padding:18px;font:19px/1.72 var(--serif)}
  .threads{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
  .threads path{fill:none;stroke:var(--desk-gold);stroke-width:2;stroke-dasharray:1}
  .open-card{border:0;border-radius:var(--radius);background:var(--paper);color:var(--ink);padding:26px 30px;width:min(620px,calc(100vw - 32px));max-height:84dvh;overflow:auto;font:17px/1.6 var(--serif);box-shadow:var(--shadow-lg)}
@@ -376,7 +437,8 @@
   .edge:not(.right) .slip{width:170px;padding:9px 12px}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px}.edge:not(.right) .slip span,.edge:not(.right) .slip .link{display:none}.more{flex:none}
   .edge.right{padding:18px 2px 24px}
   .sheet{overflow:visible;flex:1 0 auto;border-radius:6px;padding-bottom:30px}
-  form{position:sticky;bottom:0;padding:8px 0 max(10px,env(safe-area-inset-bottom))}.prose p{font-size:18px}.threads{display:none}
+  .talk{position:sticky;bottom:0;padding:8px 0 max(10px,env(safe-area-inset-bottom))}.prose p{font-size:18px}.threads{display:none}
+  .talk{grid-template-columns:minmax(0,1fr)}.acts>*{flex:1}.dots{position:static;display:block;margin:-14px 0 4px auto}
  }
  @media(prefers-reduced-motion:no-preference){
   .desk:not(.quiet) .in{animation:in .6s cubic-bezier(.2,.8,.3,1) both}@keyframes in{from{opacity:0;transform:translateY(30px) rotate(2deg)}}

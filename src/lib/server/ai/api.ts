@@ -1,6 +1,7 @@
 import {draftInTheatre,checkpointSchema} from './theatre-draft';
-import {cardsRead,noticeChanges,readMood,savePencil,writeAtDesk,type Checkpoint} from '../desk/draft';
-import type {Mood} from '../../desk';
+import {cardsRead,deskPlan,noticeChanges,readMood,savePencil,writeAtDesk,type Checkpoint} from '../desk/draft';
+import {close,findForks,learn,open,reviseAtDesk,rulesFor,strike,take} from '../desk/steer';
+import {changedLines,sentences,type Mood} from '../../desk';
 import {checkDraftBudget} from './context/continuity';
 import {expandTurnContext,saveTurnContext} from './turn-context';
 import {recall,recalledText,recalledManifest} from './theatre-recall';
@@ -99,7 +100,7 @@ const planInstruction='Plan exactly one new scene for the place in the chapter t
 async function runTurn(id:string){const state=streams.get(id)!;if(state.started)return;state.started=true;const t=db.prepare('SELECT * FROM turns WHERE id=?').get(id) as any;// Theatre reviews a complete working copy. Do not also create a Studio append suggestion.
 const desk=t.flow==='desk_draft';
 const rehearsal=desk||t.flow==='theatre_draft';
-let pencil:((status:'drafting'|'pending')=>void)|undefined;
+let pencil:((status:'drafting'|'pending')=>void)|undefined,revisingNow=false;
 const planning=t.flow==='theatre_plan';
 if(planning)t.flow='scenes';
 if(rehearsal)t.flow='draft';
@@ -118,6 +119,9 @@ const historyScope=(db.prepare('SELECT scope FROM chats WHERE id=?').get(t.chat_
  const base=build({...c!,budget:total-tokens(earlier)-spare},1);
  return {...base,budget:total,text:earlier+base.text,manifest:[...base.manifest,...recalledManifest(evidence)]};
 }
+const steer=desk?take(t.scope):undefined;
+// A rule in the request counts from this draft on, so it is learned before anything is gathered.
+if(steer&&user?.text)for(const rule of await learn(provider,c,t.novel_id,id,t.scope,user.text,state.abort.signal))event(id,'rule',{rule});
 let context=buildContext(1);
 function recordHistoryWarning(){
  if(!t.chat_id||t.flow==='chapter_draft')return;
@@ -162,7 +166,7 @@ async function write(prompt:string){
  for await(const delta of provider.stream({
   model:c!.modelWrite,system:systemPrompt(),messages:[{role:'user',content:prompt+attached.text,images:attached.images}],
   ...output,temperature:c!.temps?.write??.9,signal:state.abort.signal,
- })){text+=delta;event(id,'text',delta);}
+ })){text+=delta;if(!revisingNow)event(id,'text',delta);}
 }
 if(t.flow==='chapter_draft'){const result=await draftChapter(t.novel_id,t.scope,id,user?.text||'',c,provider,state.abort.signal,JSON.parse(t.style_exclusions||'[]'),(name,data)=>event(id,name,data),state.completedIds);db.prepare("UPDATE turns SET status='done',tokens_out=?,finished_at=? WHERE id=?").run(Math.ceil(result.text.length/3.6),Date.now(),id);event(id,'done',{turnId:id});return;}
 if(t.flow==='check'&&context.self&&!t.only_current_card){const scenes=context.self.type==='chapter'?context.cards.filter(x=>x.parent_id===t.scope&&x.type==='scene'):[context.self];const passages=scenes.flatMap(scene=>{const prose=db.prepare('SELECT text FROM scene_prose WHERE scene_id=?').get(scene.id) as any;return chunkProse(prose?.text||scene.body).map(chunk=>({...chunk,scene}));});let done=0;const outputs:string[]=[];async function worker(){while(true){const index=done++;if(index>=passages.length)return;const passage=passages[index];const scoped=assemble(t.novel_id,passage.scene.id,'check','',c!,1,true,false,JSON.parse(t.style_exclusions||'[]'));for(const item of scoped.manifest)if(!context.manifest.some(x=>x.card_id===item.card_id&&x.form===item.form))context.manifest.push(item);saveTurnContext(id,context.manifest,context.styleLayers||[]);event(id,'context',context.manifest);let out='';for await(const delta of provider.stream({model:c!.modelWrite,system:[getPrompt('preamble'),scoped.styleText,getPrompt('flow.check')].filter(Boolean).join('\n'),messages:[{role:'user',content:scoped.text+`\nPASSAGE scene ${passage.scene.id} at character ${passage.offset}:\n`+passage.text}],maxTokens:2500,temperature:c!.temps?.write??.9,signal:state.abort.signal}))out+=delta;outputs[index]=out;event(id,'progress',{completed:outputs.filter(Boolean).length,total:passages.length,message:`Checking ${outputs.filter(Boolean).length} of ${passages.length} passages…`});}}
@@ -172,7 +176,7 @@ await Promise.all(Array.from({length:Math.min(3,passages.length)},()=>worker()))
  const beats=context.cards.filter(x=>x.parent_id===t.scope&&x.type==='beat');
  const generate=async(instruction:string)=>{
   const start=text.length;
-  if(start)event(id,'text','\n\n');
+  if(start&&!revisingNow)event(id,'text','\n\n');
   // A long chat fills whatever room is free, so the oldest drafts make way as this scene grows.
   if(tokens(systemPrompt()+context.text+'\n'+instruction+attached.text)>context.budget)
    context=buildContext(1,tokens(instruction+attached.text)+tokens(systemPrompt())-tokens(context.styleText||'')+50);
@@ -180,22 +184,61 @@ await Promise.all(Array.from({length:Math.min(3,passages.length)},()=>worker()))
   return text.slice(start);
  };
  const emit=(name:string,data:unknown)=>event(id,name,data);
- if(desk){
+ if(steer){
   let checkpoint:Checkpoint|undefined=state.resume,mood:Mood|undefined,part='';
+  const plan=deskPlan(scene,beats),base=steer.revise?.base;
   pencil=status=>{
-   // Keep unfinished words too. Trying again still starts from the last whole beat.
-   const shown=status==='pending'?text:[checkpoint?.text,part.replace(/^\s*## Draft\s*/i,'').trim()].filter(Boolean).join('\n\n');
-   if(shown)savePencil(id,scene,shown,status,{checkpoint:status==='drafting'?checkpoint:undefined,mood});
+   if(status==='pending')return savePencil(id,scene,text,status,{mood,steer,marks:base?changedLines(base,text):undefined});
+   // Keep unfinished words too. A pause goes on from the last whole sentence, and a failure from the last whole beat.
+   const begun=part.replace(/^\s*## Draft\s*/i,'').trim();
+   if(state.abort.signal.aborted&&begun&&!base){
+    const whole=sentences(begun),end=whole.at(-1)!;
+    if(!/[.!?…]["”’')\]*_]*$/.test(end.text))whole.pop();
+    steer.partial=whole.map(x=>x.text+x.gap).join('').trimStart()||undefined;
+   }
+   savePencil(id,scene,base?'':[checkpoint?.text,steer.partial||begun].filter(Boolean).join('\n\n').trimEnd(),status,{checkpoint,mood,steer,plan});
   };
+  const session={steer,beat:state.resume?.completed||0,beats:Math.max(beats.length,1),emit,save:()=>pencil?.('drafting')};
+  open(id,session);
   void readMood(provider,c,scene,beats,state.abort.signal).then(found=>{mood=found;if(found)event(id,'mood',found);});
-  const written=await writeAtDesk(scene,beats,state.resume,id,async instruction=>{
+  const rules=rulesFor(t.novel_id,cardsRead(id));
+  const generateSafely=async(instruction:string)=>{
    const start=text.length;
    part='';
    try{return await generate(instruction)}
    catch(error){part=text.slice(start);text=text.slice(0,start);throw error}
-  },(name,data)=>{if(name==='checkpoint'){checkpoint=data as Checkpoint;part='';}if(name==='restart')part='';emit(name,data);},state.abort.signal);
-  text=written;
+  };
+  const check=async(written:string)=>{
+   if(rules.length)event(id,'progress',{message:'Checking it against your rules'});
+   const {prose,strikes}=await strike(provider,c,written,rules,state.abort.signal);
+   for(const hit of strikes){steer.strikes.push(hit);event(id,'strike',hit);}
+   return prose;
+  };
+  if(base){
+   event(id,'progress',{message:'Reading your note'});
+   const quiet=(name:string,data:unknown)=>{if(name!=='text')emit(name,data);};
+   revisingNow=true;
+   const revised=await reviseAtDesk(steer.revise!,user?.text||'',generateSafely,quiet,state.abort.signal);
+   // Only new lines are checked, so a note about one line cannot change the rest.
+   const fresh=changedLines(base,revised).join('\n\n');
+   const {strikes}=await strike(provider,c,fresh,rules,state.abort.signal);
+   text=strikes.reduce((all,hit)=>all.split(hit.line).length===2?all.replace(hit.line,()=>hit.new):all,revised);
+   steer.strikes.push(...strikes);
+   event(id,'checkpoint',{text});
+  }else{
+   if(!state.resume&&!steer.partial&&!steer.forks.length){
+    event(id,'progress',{message:'Checking the plan for open questions'});
+    steer.forks=await findForks(provider,c,{request:user?.text,scene:{title:scene.title,plan:scene.body},beats:beats.map((x,i)=>({number:i+1,title:x.title,plan:x.body})),rules:rules.map(r=>r.rule),cards:cardsRead(id).map(x=>x.title+': '+x.line)},beats.length,state.abort.signal);
+   }
+   for(const fork of steer.forks)if(fork.answer)event(id,'fork',fork);
+   for(const note of steer.notes)event(id,'note',{...note,used:true});
+   text=await writeAtDesk(scene,beats,state.resume,id,steer,generateSafely,check,beat=>{session.beat=beat;},
+    (name,data)=>{if(name==='checkpoint'){checkpoint=data as Checkpoint;part='';savePencil(id,scene,checkpoint.text,'drafting',{checkpoint,mood,steer,plan});}if(name==='restart')part='';emit(name,data);},state.abort.signal);
+  }
+  close(id);
   pencil('pending');
+  // Choices made on the page are part of the talk, so later drafts and notes know about them.
+  for(const fork of steer.forks)if(fork.answer)db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,chat_id,created_at) VALUES(?,?,?,?,?,?,?)').run(ulid(),t.novel_id,t.scope,'user','Decided for “'+scene.title+'”: '+fork.question+' '+fork.answer,t.chat_id,Date.now());
  }else text=await draftInTheatre(scene,beats,state.resume,generate,emit,state.abort.signal);
 }else if(t.flow==='scene_draft'){await write(context.text);}else if(t.flow==='draft'){const beats=context.cards.filter(x=>x.parent_id===t.scope&&x.type==='beat');if(beats.length>1){for(let i=0;i<beats.length;i++){await write(context.text+`\nDraft segment ${i+1} of ${beats.length}, covering only beat ${beats[i].title}: ${beats[i].body}. Covered beats: ${beats.slice(0,i).map(x=>x.title).join(', ')}. Remaining: ${beats.slice(i+1).map(x=>x.title).join(', ')}. Continue seamlessly; use ## Draft only for first segment. Scene drafted so far:\n${text}`);}}else await write(context.text);}else{try{await write(context.text);}catch(e){if(!text&&/context|token.*limit/i.test(String(e))){context=buildContext(.7);recordHistoryWarning();event(id,'context',context.manifest);saveTurnContext(id,context.manifest,context.styleLayers||[]);event(id,'style',context.styleLayers||[]);await write(context.text);}else throw e;}}
 if(rehearsal&&!text.replace(/^\s*## Draft\s*/i,'').trim())throw new Error('The provider returned no scene prose. Try again.');
@@ -203,10 +246,11 @@ db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,turn_id,created_at)
  // The scene is already safe in pencil, so a failure from here on only costs the card notes.
  pencil=undefined;
  db.prepare("UPDATE turns SET status='structuring' WHERE id=?").run(id);event(id,'written',{});
+ for(const said of [...new Set((steer?.notes||[]).map(n=>n.text))])await learn(provider,c,t.novel_id,id,t.scope,said,state.abort.signal).catch(()=>[]);
  try{await noticeChanges(provider,c,id,getCard(t.scope),text,state.abort.signal);}
  catch(e){if(!state.abort.signal.aborted)console.warn('Desk card notes were skipped:',e instanceof Error?e.message:e);db.prepare('UPDATE turns SET error=? WHERE id=?').run('The scene is finished, but I could not check it for new cards.',id);}
 }
-db.prepare("UPDATE turns SET status='done',tokens_out=?,finished_at=? WHERE id=?").run(Math.ceil(text.length/3.6),Date.now(),id);if(suggestions.length)event(id,'suggestions',suggestions);event(id,'done',{turnId:id,error:(db.prepare('SELECT error FROM turns WHERE id=?').get(id) as any).error});}catch(e){pencil?.('drafting');const message=state.abort.signal.aborted?'Stopped.':providerError(e);db.prepare("UPDATE turns SET status='error',error=?,finished_at=? WHERE id=?").run(message,Date.now(),id);event(id,'error',{message});}finally{const timer=setTimeout(()=>streams.delete(id),300000);timer.unref?.();}}
+db.prepare("UPDATE turns SET status='done',tokens_out=?,finished_at=? WHERE id=?").run(Math.ceil(text.length/3.6),Date.now(),id);if(suggestions.length)event(id,'suggestions',suggestions);event(id,'done',{turnId:id,error:(db.prepare('SELECT error FROM turns WHERE id=?').get(id) as any).error});}catch(e){close(id);pencil?.('drafting');const message=state.abort.signal.aborted?'Stopped.':providerError(e);db.prepare("UPDATE turns SET status='error',error=?,finished_at=? WHERE id=?").run(message,Date.now(),id);event(id,'error',{message});}finally{const timer=setTimeout(()=>streams.delete(id),300000);timer.unref?.();}}
 registerJob('checks',({novelId})=>{runChecks(novelId);});
 async function digestOf(c:Config,content:string){
  let text='';

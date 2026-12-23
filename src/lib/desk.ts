@@ -3,6 +3,10 @@ export const moods=['calm','storm','night','cold','warm'] as const;
 export type Mood=typeof moods[number];
 export type DeskCard={id:string;type:string;title:string;line:string;reason:string;names:string[];brought?:boolean};
 export type DeskChange={id:string;kind:'new'|'changed';type:string;title:string;line:string;why:string;quote:string;card:string|null;status:string};
+/** A place where the plan leaves the story open. "beat" counts from zero. */
+export type Fork={id:string;beat:number;question:string;options:string[];answer?:string};
+/** A line that broke one of the writer's rules, and what replaced it. */
+export type Strike={line:string;rule:string;new:string;card:string};
 export type Sentence={text:string;gap:string};
 export type Tie={card:string;paragraph:number;sentence:number};
 
@@ -82,4 +86,18 @@ export function addFact(body:string,line:string){
  if(at<0)return body.trimEnd()+(body.trim()?'\n\n':'')+line;
  const intro=body.slice(0,at).trimEnd();
  return intro+(intro?'\n\n':'')+line+'\n\n'+body.slice(at);
+}
+
+/** Add a bullet or passage under a heading, making the heading if the card has none. The rest is untouched. */
+export function addUnder(body:string,heading:string,line:string){
+ const entry=heading==='Sample passages'?line:'- '+line;
+ const at=body.match(new RegExp('^## '+heading+'[ \\t]*$','m'));
+ if(!at)return body.trimEnd()+(body.trim()?'\n\n':'')+'## '+heading+'\n'+entry+'\n';
+ const start=at.index!+at[0].length,next=body.slice(start).search(/^## /m),end=next<0?body.length:start+next;
+ return body.slice(0,end).trimEnd()+(heading==='Sample passages'?'\n\n':'\n')+entry+'\n'+(next<0?'':'\n'+body.slice(end));
+}
+/** Sentences in the new text that were not in the old one. */
+export function changedLines(before:string,after:string){
+ const old=new Set(paragraphs(before).flatMap(p=>sentences(p).map(s=>s.text)));
+ return paragraphs(after).flatMap(p=>sentences(p).map(s=>s.text)).filter(s=>!old.has(s));
 }

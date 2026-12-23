@@ -1,12 +1,13 @@
 import {z} from 'zod';
 import db from '../db';
 import {CARD_TYPES} from '../core';
-import {jsonReply} from '../../theatre';
+import {cleanDraft,jsonReply} from '../../theatre';
 import {addFact,lineFor,moods,namesOf,quoted,type DeskCard,type Mood} from '../../desk';
 import {getPrompt} from '../ai/prompts';
 import {nearFingerprint,simhash,storeSuggestion} from '../ai/structure';
 import {expandTurnContext} from '../ai/turn-context';
 import {draftInTheatre} from '../ai/theatre-draft';
+import {direction,waitAtFork,type Steer} from './steer';
 import type {Config,Provider} from '../ai/providers';
 
 type Draft=typeof draftInTheatre;
@@ -18,7 +19,7 @@ export type Checkpoint=NonNullable<Parameters<Draft>[2]>;
  * While it is unfinished its status is "drafting", which nothing can accept.
  */
 export const pencilId=(turn:string)=>turn+'-prose';
-export function savePencil(turn:string,scene:Scene&{novel_id:string},text:string,status:'drafting'|'pending',more:{checkpoint?:Checkpoint;mood?:Mood}={}){
+export function savePencil(turn:string,scene:Scene&{novel_id:string},text:string,status:'drafting'|'pending',more:{checkpoint?:Checkpoint;mood?:Mood;steer?:Steer;plan?:string;marks?:string[]}={}){
  const id=pencilId(turn),payload=JSON.stringify({card_id:scene.id,field:'prose',mode:'replace',text,...more});
  db.transaction(()=>{
   db.prepare(`INSERT INTO suggestions(id,novel_id,turn_id,origin,scope,target_card_id,base_rev,action,payload,what,why,preview,fingerprint,status,created_at)
@@ -32,30 +33,40 @@ export function savePencil(turn:string,scene:Scene&{novel_id:string},text:string
  })();
 }
 
+/** Finished words only carry over while the scene and its beats are the ones they were written for. */
+export const deskPlan=(scene:{rev:number},beats:{id:string;rev:number;position:number}[])=>JSON.stringify([scene.rev,...[...beats].sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id)).map(b=>[b.id,b.rev])]);
+
 /** Trying again cannot help when the account, the key or the size of the request is the problem. */
 const hopeless=/\b(401|403|429)\b|api.?key|unauthorized|rate.?limit|quota|billing|spend|context|budget/i;
 /** Write beat by beat. A blank or cut-off beat is tried once more from the last good one. */
-export function writeAtDesk(scene:Scene&{novel_id:string},beats:Scene[],resume:Checkpoint|undefined,turn:string,
- generate:(instruction:string)=>Promise<string>,emit:(event:string,data:unknown)=>void,signal:AbortSignal){
+export function writeAtDesk(scene:Scene&{novel_id:string},beats:Scene[],resume:Checkpoint|undefined,turn:string,steer:Steer,
+ generate:(instruction:string)=>Promise<string>,check:(part:string)=>Promise<string>,reached:(beat:number)=>void,
+ emit:(event:string,data:unknown)=>void,signal:AbortSignal){
  // A plain request should still bring a whole scene, so there is a length to aim for unless the author gives one.
  const share=Math.round(1800/Math.max(beats.length,1)/50)*50;
  const length='\n\nAim for about '+share+' words'+(beats.length>1?' in this segment':'')+', unless the request, the scene plan or the style asks for another length.';
+ let beat=resume?.completed||0;
  return draftInTheatre(scene,beats,resume,async instruction=>{
+  reached(beat);
+  await waitAtFork(turn,signal);
+  // After a pause, writing goes on from the last whole sentence instead of starting the beat again.
+  const begun=steer.partial&&(/\s$/.test(steer.partial)?steer.partial:steer.partial+' ');
+  if(begun)emit('text',begun);
   for(let attempt=0;;attempt++){
    try{
-    const part=await generate(instruction+length);
+    const part=await generate(instruction+length+direction(steer)+(begun?'\n\nThis segment is already begun. Continue from exactly where it stops, and do not repeat any of it:\n'+begun:''));
     if(!part.replace(/^\s*## Draft\s*/i,'').trim())throw Error('The model sent back a blank reply.');
-    return part;
+    const rest=cleanDraft(part);
+    steer.partial=undefined;beat++;
+    return await check(begun?(/^\s*\n\s*\n/.test(part)?begun.trimEnd()+'\n\n':begun)+rest:rest);
    }catch(error){
     if(attempt||signal.aborted||hopeless.test(String(error)))throw error;
     emit('restart',{});
+    if(begun)emit('text',begun);
     emit('progress',{message:'That came back broken, so it is trying again'});
    }
   }
- },(event,data)=>{
-  if(event==='checkpoint')savePencil(turn,scene,(data as Checkpoint).text,'drafting',{checkpoint:data as Checkpoint});
-  emit(event,data);
- },signal);
+ },emit,signal);
 }
 
 const voiceKinds=new Set(['book','preset']);

@@ -10,10 +10,19 @@
 - A card change needs a quote that is really in the scene. Handed-back changes are not suggested again.
 - New chat puts the old chat away whole and starts from one page of notes.
 
+## Steering
+
+- Words sent while it writes are a note for the next beat, or the answer to an open question. It stops at two questions at most, and waits as long as it takes.
+- Pause keeps every whole sentence, and Carry on continues from there.
+- Afterwards, words change only the lines they call for. **Write it fresh** starts over. Both leave the saved scene alone until Keep.
+- A rule the writer states goes on the Book voice card at once, under "Rules from you", with an Undo. A rule guessed from edits or cuts waits in pencil.
+- Each finished beat is checked against those rules. Words a rule bans in quotation marks are found by code, and a rewrite that repeats one is refused.
+
 ## Where things are
 
 - `src/lib/desk.ts`: sentences, name threads and card lines. No model is involved.
 - `src/lib/server/desk/draft.ts`: writing, retries, the stored card list, weather and noticing changes.
+- `src/lib/server/desk/steer.ts`: questions, notes, rules and in-place changes.
 - `src/lib/server/desk/api.ts`: `GET` and `POST /api/novels/:id/desk`.
 - `src/routes/n/[novelId]/desk/+page.svelte`: the page.
 
