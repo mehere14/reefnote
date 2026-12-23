@@ -3,13 +3,16 @@ const db=(await import('../src/lib/server/db')).default;
 const routes=await import('../src/routes/api/[...path]/+server');
 const ai=await import('../src/lib/server/ai/api');
 type Write=(prompt:string,call:number)=>string|Error|Promise<string>;
-let write:Write,facts:unknown,asked:{system:string;prompt:string}[],calls:number;
+let write:Write,light:Record<string,(content:any)=>unknown>,facts:unknown,asked:{system:string;prompt:string}[],calls:number;
+const quietly={'find the places where it leaves':{forks:[]},"Check new prose against the writer's own rules":{hits:[]},'state a rule about how':{rules:[]},'Find what the changes have in common':{rules:[]},'cut a paragraph from this scene':{}};
 const provider:any={
  async *stream(o:any){
   const prompt=o.messages[0].content;asked.push({system:o.system,prompt});
   if(o.system.includes('Pick the weather')){yield 'storm';return}
   if(o.system.includes('list what it adds')){if(facts instanceof Error)throw facts;yield JSON.stringify(facts);return}
   if(o.system.includes('one page of notes')){yield 'Decided\nThe lamp stays lit.';return}
+  for(const [key,answer] of Object.entries(light))if(o.system.includes(key)){yield JSON.stringify(answer(JSON.parse(prompt)));return}
+  for(const [key,empty] of Object.entries(quietly))if(o.system.includes(key)){yield JSON.stringify(empty);return}
   const out=await write(prompt,calls++);
   if(out instanceof Error){yield 'Half a sen';throw out}
   for(const part of out.match(/[\s\S]{1,20}/g)||[]){o.signal?.throwIfAborted();yield part}
@@ -34,6 +37,7 @@ async function book(beats=['Bell','Boat']){
  return {novel,desk,add,ines,scene,state,act,finish,prose};
 }
 beforeEach(()=>{
+ light={};
  if(!db.memory)throw Error('Test database must be in memory');
  asked=[];calls=0;facts={items:[]};
  write=prompt=>prompt.includes('covering Boat')?'Ines rowed out.':'The ninth bell rang. Ines counted it twice.';
@@ -178,4 +182,115 @@ it('keeps writing in a long chat, where old drafts have filled the request',asyn
  // The request in hand and the last version survive the squeeze.
  const last=asked.filter(a=>a.prompt.includes('covering Boat')).at(-1)!.prompt;
  expect(last).toContain('Take 7');expect(last).toContain('Version 13');
+});
+
+const bookVoice=(novel:string)=>db.prepare("SELECT * FROM cards WHERE novel_id=? AND type='style' AND subtype='book'").get(novel) as any;
+const until=async(check:()=>unknown)=>{for(let i=0;i<400;i++){if(await check())return;await new Promise(r=>setTimeout(r,5))}throw Error('waited too long')};
+async function events(turn:string,until:string){
+ const reader=(await call('GET','turns/'+turn+'/stream')).body!.getReader(),seen:{event:string;data:any}[]=[];let raw='';
+ for(;;){
+  const {value,done}=await reader.read();if(done)return seen;
+  raw+=new TextDecoder().decode(value);
+  for(let at;(at=raw.indexOf('\n\n'))>=0;raw=raw.slice(at+2)){
+   const event=raw.slice(0,at).match(/^event: (.*)$/m)?.[1],data=raw.slice(0,at).match(/^data: (.*)$/m)?.[1];
+   if(!event)continue;
+   seen.push({event,data:data&&JSON.parse(data)});
+   if(event===until){await reader.cancel();return seen}
+  }
+ }
+}
+it('waits at a fork, writes the answer, and remembers the decision',async()=>{
+ light={'find the places where it leaves':()=>({forks:[{beat:2,question:'Who is in the boat?',options:['Tam','Nobody']},{beat:2,question:'Again?',options:['a','b']},{beat:9,question:'One option?',options:['x','y','z','w']}]})};
+ const b=await book(),{body}=await b.act({action:'write',scene:b.scene.id});
+ const seen=await events(body.turnId,'fork'),fork=seen.at(-1)!.data;
+ expect(fork).toMatchObject({question:'Who is in the boat?',options:['Tam','Nobody']});
+ await new Promise(r=>setTimeout(r,30));
+ expect(calls).toBe(1);
+ expect((await b.act({action:'tell',turn:body.turnId,fork:'other',text:'Tam'})).status).toBe(409);
+ expect((await b.act({action:'tell',turn:body.turnId,fork:fork.id,text:'Tam'})).body.kind).toBe('answer');
+ const s=await b.finish();
+ expect(s.draft.status).toBe('pending');
+ expect(asked.find(a=>a.prompt.includes('covering Boat'))!.prompt).toContain('Who is in the boat? The writer chose: Tam');
+ expect((db.prepare("SELECT text FROM messages WHERE novel_id=? AND text LIKE 'Decided%'").get(b.novel) as any).text).toContain('Tam');
+});
+it('keeps an open fork through a stop, and asks it again',async()=>{
+ light={'find the places where it leaves':()=>({forks:[{beat:1,question:'Rain?',options:['Yes','No']}]})};
+ const b=await book(),{body}=await b.act({action:'write',scene:b.scene.id});
+ await events(body.turnId,'fork');
+ await b.act({action:'stop',turn:body.turnId});await b.finish();
+ light={};
+ const again=(await b.act({action:'again',turn:body.turnId})).body.turnId,fork=(await events(again,'fork')).at(-1)!.data;
+ expect(fork.question).toBe('Rain?');
+ await b.act({action:'tell',turn:again,text:'Yes'});
+ expect((await b.finish()).draft.status).toBe('pending');
+});
+it('uses a note from the next beat, and carries on from the last whole sentence after a pause',async()=>{
+ const b=await book();let release=()=>{},turn='';
+ write=async prompt=>{if(!prompt.includes('covering Boat'))return 'The bell rang.';await new Promise<void>(r=>release=r);return 'Ines rowed. She was col';};
+ const slow=provider.stream;
+ provider.stream=async function*(o:any){for await(const d of slow(o)){yield d;if(String(d).endsWith('col'))await new Promise((_,no)=>o.signal.addEventListener('abort',()=>no(o.signal.reason)))}};
+ try{
+  const {body}=await b.act({action:'write',scene:b.scene.id});turn=body.turnId;
+  await until(()=>calls===2);
+  expect((await b.act({action:'tell',turn,text:'Make it rain.'})).body).toEqual({kind:'note',used:false});
+  release();await new Promise(r=>setTimeout(r,30));
+  await b.act({action:'stop',turn});
+  expect((await b.finish()).draft).toMatchObject({status:'drafting',paused:true,text:'The bell rang.\n\nInes rowed.'});
+ }finally{provider.stream=slow}
+ write=()=>'She was cold.';
+ await b.act({action:'again',turn});
+ const s=await b.finish(),last=asked.filter(a=>a.prompt.includes('already begun')).at(-1)!.prompt;
+ expect(last).toContain('Make it rain.');
+ expect(s.draft.text).toBe('The bell rang.\n\nInes rowed. She was cold.');
+});
+it('learns a rule the writer states, follows it in the same draft, and can undo it',async()=>{
+ light={'state a rule about how':()=>({rules:[{rule:'Never use “suddenly”.',character:null}]}),
+  "Check new prose against the writer's own rules":({certain}:any)=>({hits:[...certain.map((h:any)=>({line:h.line,rule:1,new:'The bell rang.'})),{line:'Not in the scene.',rule:1,new:'x'}]})};
+ write=prompt=>prompt.includes('covering Boat')?'She waited. Suddenly he spoke.':'Suddenly the bell rang. She stood.';
+ const b=await book();
+ await b.act({action:'write',scene:b.scene.id,text:'Write it, and never use suddenly.'});
+ const s=await b.finish(),rule=s.changes.find((c:any)=>c.type==='style');
+ expect(bookVoice(b.novel).body).toContain('## Rules from you\n- Never use “suddenly”.');
+ expect(asked.find(a=>a.prompt.includes('covering Bell'))!.system).toContain('Never use “suddenly”.');
+ expect(s.draft.text).toBe('The bell rang. She stood.\n\nShe waited. The bell rang.');
+ expect(s.draft.strikes).toHaveLength(2);
+ expect(rule).toMatchObject({status:'accepted',line:'Never use “suddenly”.'});
+ expect((await b.act({action:'undo',id:rule.id})).status).toBe(200);
+ expect(bookVoice(b.novel).body).not.toContain('suddenly');
+});
+it('changes only the lines a note calls for',async()=>{
+ const b=await book();
+ await b.act({action:'write',scene:b.scene.id});const first=await b.finish();
+ await b.act({action:'keep',id:first.draft.id});
+ write=()=>JSON.stringify({edits:[{find:'Ines counted it twice.',replace:'Ines did not count.'},{find:'words that are not there',replace:'x'}]});
+ expect((await b.act({action:'revise',scene:b.scene.id,text:'She has stopped counting.'})).status).toBe(201);
+ const s=await b.finish();
+ expect(s.draft).toMatchObject({status:'pending',marks:['Ines did not count.'],text:'The ninth bell rang. Ines did not count.\n\nInes rowed out.'});
+ expect(await b.prose()).toBe(first.draft.text);
+ // A note that fits nothing leaves the page as it was.
+ write=()=>JSON.stringify({edits:[{find:'nothing like this',replace:'x'}]});
+ await b.act({action:'revise',scene:b.scene.id,text:'More fog.'});
+ const after=await b.finish();
+ expect(after.turn.error).toContain('could not find lines');expect(after.draft.text).toBe(s.draft.text);
+});
+it('cuts, edits and takes back, and offers a rule without adding it',async()=>{
+ write=prompt=>prompt.includes('covering Boat')?'Third.\n\nFourth.':'First one here.\n\nSecond one here.';
+ light={'cut a paragraph from this scene':({before,after}:any)=>({before,after:after+' Still.'}),
+  'Find what the changes have in common':()=>({rules:[{rule:'Keep endings short.',quote:'Fourth, shorter.',why:'You trimmed one.'}]})};
+ const b=await book();await b.act({action:'write',scene:b.scene.id});
+ const id=(await b.finish()).draft.id,voice=bookVoice(b.novel).body;
+ await b.act({action:'cut',id,passage:'Second one here.'});
+ let s=await b.state();
+ expect(s.draft.text).toBe('First one here.\n\nThird. Still.\n\nFourth.');expect(s.draft.back).toBe('Cut a paragraph');
+ await b.act({action:'back',id});
+ s=await b.state();expect(s.draft.text).toBe('First one here.\n\nSecond one here.\n\nThird.\n\nFourth.');
+ expect((await b.act({action:'edit',id,from:'something older',text:'Lost?'})).status).toBe(409);
+ await b.act({action:'edit',id,from:s.draft.text,text:s.draft.text.replace('Fourth.','Fourth, shorter.')});
+ s=await b.state();
+ expect(s.draft.marks).toEqual(['Fourth, shorter.']);
+ const offer=s.changes.find((c:any)=>c.type==='style');
+ expect(offer).toMatchObject({status:'pending',line:'Keep endings short.'});
+ expect(bookVoice(b.novel).body).toBe(voice);
+ await b.act({action:'more',id,passage:'First one here.'});
+ expect(bookVoice(b.novel).body).toMatch(/## Sample passages\s+First one here\./);
 });

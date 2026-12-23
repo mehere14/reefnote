@@ -8,7 +8,7 @@ import {mkdirSync} from 'node:fs';
 import {beats,facts,parts} from './fixtures/ninth-bell.mjs';
 
 const full=parts.join('\n\n'),shots=process.env.REEFNOTE_SHOTS||'/tmp/reefnote-desk';mkdirSync(shots,{recursive:true});
-let current,mode='',pace=3,failures=0,ids={};
+let current,question=false,mode='',pace=3,failures=0,ids={};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const model=createServer(async(req,res)=>{
  let body='';for await(const part of req)body+=part;
@@ -19,7 +19,14 @@ const model=createServer(async(req,res)=>{
  if(system.includes('Pick the weather')){say('storm');return end()}
  if(system.includes('list what it adds')){say(JSON.stringify({items:facts.items.map(f=>({...f,card:ids[f.card]||null}))}));return end()}
  if(system.includes('one page of notes')){say('## Decided\n- The lamp stays lit.\n\n## Still open\n- Why Tam wants the lamp out.');return end()}
- const at=beats.findIndex(([title])=>prompt.includes('covering '+title)),text=parts[at];
+ const answer=value=>{say(JSON.stringify(value));return end()};
+ if(system.includes('find the places where it leaves'))return answer({forks:question?[{beat:2,question:'Does Ines trust what she finds in the ledger?',options:['Yes, at once','Only when she sees the name']}]:[]});
+ if(system.includes('state a rule about how'))return answer({rules:[{rule:'Never use “very”.',character:null}]});
+ if(system.includes("against the writer's own rules"))return answer({hits:JSON.parse(prompt).certain.map(h=>({...h,new:h.line.replace(/very /g,'')}))});
+ if(system.includes('Find what the changes have in common'))return answer({rules:[{rule:'End on an action, not a comment.',quote:'She ran.',why:'You cut the comment at the end.'}]});
+ if(system.includes('cut a paragraph from this scene')){const {before,after}=JSON.parse(prompt);return answer({before,after})}
+ if(prompt.includes('Revise the scene below'))return answer({edits:prompt.includes('Change only this passage')?[{find:'Two. Three.',replace:'Two. Then three, sooner than it should have been.'}]:[{find:'It was the dog that made her look.',replace:'It was the dog, in the end, that made her look.'}]});
+ const at=beats.findIndex(([title])=>prompt.includes('covering '+title)),begun=prompt.split('do not repeat any of it:\n')[1],text=begun?parts[at]?.slice(begun.trimEnd().length).trimStart():parts[at];
  if(at<0){say('The kettle had gone cold again.');return end()}
  const failing=at===1&&failures>0&&mode;
  if(failing)failures--;
@@ -54,13 +61,13 @@ const context=await browser.newContext({viewport:{width:1360,height:860}});
 const p=await context.newPage();listen(p,'computer');
 const button=(name,page=p)=>page.getByRole('button',{name,exact:true}).first();
 const fits=(page=p)=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
-const step=async(name,fn)=>{try{await fn();console.log('PASS',name)}catch(e){await current.screenshot({path:shots+'/failure.png'}).catch(()=>{});console.log('FAIL',name);throw e}};
+const step=async(name,fn)=>{try{await fn();console.log('PASS',name)}catch(e){await current.screenshot({path:shots+'/failure.png'}).catch(()=>{});console.log('FAIL',name,problems.slice(0,5));throw e}};
 const done=(page=p)=>page.getByText('Done. Keep the scene if you like it, or ask for it another way.').waitFor({timeout:20000});
 let novel,scene,second,desk;
 const prose=async(id=scene.id)=>(await api('cards/'+id+'/prose')).text;
 try{
  await step('start a new book from the first page',async()=>{
-  await p.goto(base+'/');
+  await p.goto(base+'/',{waitUntil:'networkidle'});
   await p.getByRole('button',{name:/new novel/i}).first().click();
   await p.locator('#newtitle').fill('The Ninth Bell');
   await p.locator('#premise').fill('A lighthouse keeper hears one bell too many from the drowned town.');
@@ -98,11 +105,11 @@ try{
  await step('write it from one plain request',async()=>{
   await p.getByLabel('Talk to the Co-writer').fill('Write this scene. Keep Ines dry about it.');
   await p.keyboard.press('Enter');
-  await p.locator('.threads path').first().waitFor({state:'attached',timeout:20000});
+  await p.locator('.threads path').first().waitFor({state:'attached',timeout:20000});await wait(700);
   await p.screenshot({path:shots+'/2-writing.png'});
   assert.equal(await prose(),'','Writing changed the saved scene');
   await done();
-  const shown=(await p.locator('.prose').innerText()).replace(/\s+/g,' ').trim();
+  const shown=(await p.locator('.prose p').allInnerTexts()).join(' ').replace(/\s+/g,' ').trim();
   assert.equal(shown,full.replace(/\*([^*]+)\*/g,'$1').replace(/\s+/g,' ').trim());
   assert(full.split(/\s+/).length>=1500);
   assert.equal(await prose(),'','The scene was saved before Keep');
@@ -157,10 +164,10 @@ try{
   await p.reload();await button('New chat').waitFor();
  });
  await step('close the page mid-scene and lose nothing',async()=>{
-  await p.getByLabel('Talk to the Co-writer').fill('Again, colder.');await button('Write').click();
+  await p.getByLabel('Talk to the Co-writer').fill('Again, colder.');await button('Write it fresh').click();
   await p.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>400);
   await p.goto('about:blank');await p.waitForTimeout(300);
-  await p.goto(desk);await button('Stop').waitFor();
+  await p.goto(desk);await button('Pause').waitFor();
   await done();
   await button('Show the saved scene').click();await p.getByText('This is your saved scene.').waitFor();
   await button('Show the new one').click();
@@ -178,13 +185,13 @@ try{
  for(const [kind,name] of [['blank','a blank reply'],['cut','a cut-off scene'],['drop','a lost connection to the model']]){
   await step(name+' once is mended without asking',async()=>{
    mode=kind;failures=1;
-   await button('Write').click();await done();
+   await button('Write it again').click();await done();
    assert.equal((await api(`${root}/desk?scene=${scene.id}`)).draft.text,full);
   });
  }
  await step('failing twice keeps the finished part, and Try again finishes it',async()=>{
   mode='cut';failures=2;
-  await button('Write').click();
+  await button('Write it again').click();
   await p.getByRole('alert').waitFor({timeout:30000});
   await button('Try again').waitFor();
   await p.screenshot({path:shots+'/6-failed.png'});
@@ -193,20 +200,72 @@ try{
   await button('Try again').click();await done();
   assert.equal((await api(`${root}/desk?scene=${scene.id}`)).draft.text,full);
  });
- await step('stop',async()=>{
-  pace=4;await button('Write').click();
-  await p.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>200);
-  await button('Stop').click();await button('Try again').waitFor();
-  pace=1;await button('Try again').click();await done();
+ await step('pause, and carry on from the same sentence',async()=>{
+  pace=4;await button('Write it again').click();
+  await p.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>400);
+  await button('Pause').click();await button('Carry on').waitFor();
+  const before=(await api(`${root}/desk?scene=${scene.id}`)).draft.text;
+  assert(before.length>100&&full.startsWith(before),'The pause lost words');
+  pace=1;await button('Carry on').click();await done();
+  assert.equal((await api(`${root}/desk?scene=${scene.id}`)).draft.text,full);
+ });
+ await step('answer a question on the page, and leave a note while it writes',async()=>{
+  question=true;pace=3;await button('Write it again').click();
+  await p.getByText('Does Ines trust what she finds in the ledger?').waitFor({timeout:20000});
+  await p.waitForTimeout(500);await p.screenshot({path:shots+'/10-choice.png'});
+  // Leave and come back. The question is still there, and nothing was guessed.
+  await p.reload();await button('Only when she sees the name').click();question=false;
+  await p.waitForFunction(()=>!document.querySelector('.fork'));
+  await p.getByLabel('Talk to the Co-writer').fill('More wind at the window.');await button('Add note').click();
+  await p.getByText('Your note: More wind at the window.').waitFor();
+  await p.screenshot({path:shots+'/11-note.png'});
+  await done();
+ });
+ const draftNow=async()=>(await api(`${root}/desk?scene=${scene.id}`)).draft;
+ await step('change one line in place, and nothing else',async()=>{
+  await p.getByLabel('Talk to the Co-writer').fill('Slow the dog down a touch.');await button('Change it').click();await done();
+  assert.equal((await draftNow()).text,full.replace('It was the dog that made','It was the dog, in the end, that made'));
+  assert.deepEqual(await p.locator('.prose ins').allTextContents(),['It was the dog, in the end, that made her look.']);
+  await p.locator('.prose ins').scrollIntoViewIfNeeded();await p.screenshot({path:shots+'/12-changed.png'});
+ });
+ await step('react to a paragraph, then take it back',async()=>{
+  const para=p.locator('.para').filter({hasText:/^Two\. Three\./});
+  await para.getByRole('button').first().click();await button('Tell it why').click();
+  await p.screenshot({path:shots+'/13-react.png'});
+  await p.getByLabel('What is wrong with this paragraph?').fill('Too even.');await button('Rewrite it').click();
+  await p.locator('.prose ins').filter({hasText:'sooner than it should'}).waitFor({timeout:20000});await done();
+  const before=await draftNow();
+  await p.locator('.para').filter({hasText:/^Five\. Six\./}).getByRole('button').first().click();await button('Cut it').click();
+  await p.getByText('Cut.',{exact:true}).waitFor();
+  assert(!(await draftNow()).text.includes('Five. Six.'));
+  await button('Take back: cut a paragraph').click();await p.getByText('Taken back.').waitFor();
+  assert.equal((await draftNow()).text,before.text);
+ });
+ await step('edit the words, and get a rule offered',async()=>{
+  await button('Edit the words').click();
+  const box=p.getByLabel('Edit the scene'),old=await box.inputValue();
+  await box.fill(old.replace(/ The oars rose and fell\. He did not hurry now\./,'')+'\n\nShe ran.');
+  await button('Done editing').click();
+  await p.getByText('End on an action, not a comment.').waitFor();
+  await p.waitForTimeout(700);await p.screenshot({path:shots+'/14-rule.png'});
+  await button('Hand back Book voice').click();await p.getByText(/^Handed back\. It will/).waitFor();
+ });
+ await step('teach a rule and see the next draft follow it',async()=>{
+  await p.getByLabel('Talk to the Co-writer').fill('Start over, and never use the word very.');await button('Write it fresh').click();
+  await p.locator('.prose del').first().waitFor({timeout:20000});await p.screenshot({path:shots+'/15-struck.png'});
+  await done();
+  assert(!/\bvery\b/.test((await draftNow()).text),'The rule was broken');
+  await p.getByText('Lines it changed for your rules').waitFor();
  });
  await step('the browser goes offline and catches up',async()=>{
-  pace=5;await button('Write').click();
+  pace=5;await button('Write it again').click();
   await p.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>300);
   const known=problems.length;
   await context.setOffline(true);await p.waitForTimeout(600);await context.setOffline(false);
   await done();
   problems.splice(known,problems.length-known,...problems.slice(known).filter(x=>!/ERR_INTERNET_DISCONNECTED|ERR_NETWORK/.test(x)));
   assert.equal((await p.locator('.prose p').count()),full.split('\n\n').length);
+  for(const known of problems.splice(0))if(!/ERR_INTERNET|ERR_NETWORK/.test(known))problems.push(known);
  });
  await step('keyboard alone, with motion off',async()=>{
   const still=await browser.newContext({viewport:{width:1100,height:760},reducedMotion:'reduce'}),k=await still.newPage();listen(k,'keyboard');
@@ -225,7 +284,7 @@ try{
   await m.goto(desk);await button('Keep this scene',m).waitFor();
   assert(await fits(m),'Sideways scrolling on a phone');
   await m.screenshot({path:shots+'/7-phone.png'});
-  pace=4;await m.getByLabel('Talk to the Co-writer').fill('Once more, slower.');await button('Write',m).tap();
+  pace=4;await m.getByLabel('Talk to the Co-writer').fill('Once more, slower.');await button('Write it fresh',m).tap();
   await m.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>900);
   await m.screenshot({path:shots+'/8-phone-writing.png'});
   assert(await fits(m),'Sideways scrolling while writing');
