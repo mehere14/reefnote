@@ -268,6 +268,7 @@
   <nav aria-label="Desk">
    {#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}
    <button disabled={!state} on:click={()=>reading=true}>Read the book</button>
+   <a href="/n/{novel}/night">Night table</a>
    <a href={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>All cards</a>
   </nav>
  </header>
@@ -328,7 +329,7 @@
    {#if chats}<div class="chats"><h2>Earlier chats about this scene</h2>{#each chats as c}<button disabled={writing||!!busy} on:click={()=>resume(c.id)}><span>{c.preview||'Notes only'}</span><small>{new Date(c.created_at).toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})} · {c.message_count} messages</small></button>{:else}<p class="note">There are none yet.</p>{/each}</div>{/if}
    {#if !writing}<button class="link" disabled={!!busy} on:click={showChats}>{chats?'Hide earlier chats':'Earlier chats'}</button>{/if}
   {:else if state}
-   <h1>Nothing to write yet</h1><p class="note">The desk writes scenes, and this book has none. Add a chapter and a scene, with a line about what happens, then come back.</p><a class="btn" href="/n/{novel}/chapters">Add a scene</a>
+   <h1>Nothing to write yet</h1><p class="note">The desk writes scenes, and this book has none. Add a chapter and a scene, with a line about what happens, then come back.</p><a class="btn" href="/n/{novel}/chapters">Add a scene</a> <a class="btn ghost" href="/n/{novel}/night">Think it through first</a>
   {/if}
  </section>
 
@@ -431,7 +432,7 @@
  .open-card::backdrop{background:var(--scrim)}
  @media(max-width:999px){
   .desk{display:flex;flex-direction:column;height:auto;min-height:100dvh;padding:0 10px}
-  header{flex-wrap:wrap;gap:8px;padding:8px 0}header b{display:none}header label{flex-basis:100%}header select{width:100%}header nav{width:100%}header nav>*{flex:1;justify-content:center;padding:0 8px;font-size:14px}
+  header{flex-wrap:wrap;gap:8px;padding:8px 0}header b{display:none}header label{flex-basis:100%}header select{width:100%}header nav{width:100%;flex-wrap:wrap}header nav>*{flex:1 0 40%;justify-content:center;padding:0 8px;font-size:14px}
   .edge{padding:4px 2px 10px;overflow:visible}.edge:not(:has(.slip)){display:none}
   .edge:not(.right){flex-direction:row;overflow-x:auto;scrollbar-width:none;align-items:flex-start}.edge:not(.right) h2{display:none}
   .edge:not(.right) .slip{width:170px;padding:9px 12px}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px}.edge:not(.right) .slip span,.edge:not(.right) .slip .link{display:none}.more{flex:none}

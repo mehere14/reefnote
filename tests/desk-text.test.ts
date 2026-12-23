@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {addFact,lineFor,nameTies,namesOf,paragraphs,quoteTie,sentences} from '../src/lib/desk';
+import {addFact,lineFor,overused,nameTies,namesOf,paragraphs,quoteTie,sentences} from '../src/lib/desk';
 
 it('splits sentences without losing a character, and keeps emphasis whole',()=>{
  for(const text of ['One. Two! “Three?” she said. Four…','No ending','*He ran. He fell.* Then quiet.','“Stop.” He did.\nNext line.'])
@@ -27,4 +27,15 @@ it('adds a fact before the first section',()=>{
  expect(addFact('She is 41.\n\n## Voice\nShort.','She can swim.')).toBe('She is 41.\n\nShe can swim.\n\n## Voice\nShort.');
  expect(addFact('','New.')).toBe('New.');
  expect(paragraphs('a\n\n\nb\n \nc')).toEqual(['a','b','c']);
+});
+
+it('shows who someone is on their card, not a rule about writing them',()=>{
+ const card={type:'character',title:'Ines',body:'Ines is 41.\n\n## Rules from you\n- Show what she feels in her hands.\n\n## Fear\nShe has not rowed since the drowning.'};
+ expect(lineFor(card,'what she feels in her hands')).toBe('Ines is 41.');
+ expect(lineFor(card,'She must row')).toBe('She has not rowed since the drowning.');
+ expect(lineFor({...card,type:'style'},'what she feels in her hands')).toBe('Show what she feels in her hands.');
+});
+it('notices a gesture the scene keeps coming back to',()=>{
+ expect(overused('Her hand shook. Hands, hands. A handle turned. His hand. One hand.')).toEqual([{word:'hands',count:5}]);
+ expect(overused('Her hand shook. The handle turned.')).toEqual([]);
 });

@@ -36,3 +36,21 @@ There are no new tables. An unfinished draft is a suggestion with the status `dr
 REEFNOTE_BUILD_DIR=.svelte-kit/desk-build npx vite build
 REEFNOTE_BUILD_DIR=.svelte-kit/desk-build node scripts/smoke-desk.mjs
 ```
+
+## The night table
+
+`/n/<novel>/night` is for thinking before there is a scene. It is in the book menu and Views, and on the desk's own bar.
+
+- **Slips** (ideas, names, answers, checks) are `suggestions` rows with status `slip` and a fingerprint starting `slip:`. No review screen can accept that status, so what lies on the table never changes the book. Joined, set-aside and used slips keep their rows, so each step can be undone.
+- **A card** made from an idea, or filed from the talk, is an ordinary pending suggestion. Keep, Hand back and Undo are the desk's.
+- **A name** is checked against the names in the book in code (`clash` in `src/lib/desk.ts`). Using one renames the card, with Undo. Scenes already written keep the old name.
+- **Answers** list a source only when its exact words are in that card or its scene.
+- **Facts** need a registered `ResearchTool` (`src/lib/server/ai/research-tool.ts`). None is registered, so the table says so. With one, the writer sees the question and presses Search before it is sent, and a fact is kept only when its quote is in the result it names.
+- The work runs in the server and carries on when the page closes. The page asks how it is going about once a second.
+- **New chat** writes a page of notes and sets the slips aside.
+
+Check it with `node scripts/smoke-night.mjs`. To test a build without touching the one the live app serves, set `REEFNOTE_BUILD_DIR=.svelte-kit/desk-build` for both `npx vite build` and the walkthrough. Do not run tests while a build is running.
+
+## Overused gestures
+
+Before each beat after the first, `overused` counts gestures such as hands, eyes and breath in the scene so far, and the writer is told to use the worn ones rarely. This came from two scenes written by a real model, where “show it in her hands” turned up in nearly every paragraph.

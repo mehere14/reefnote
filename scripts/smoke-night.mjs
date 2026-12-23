@@ -1,0 +1,138 @@
+import {base} from './test-server.mjs';
+// Think a made-up book through at the night table the way a person would. The model is a local stand-in.
+import {chromium,devices} from '@playwright/test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {mkdirSync} from 'node:fs';
+
+const shots=process.env.REEFNOTE_SHOTS||'/tmp/reefnote-night';mkdirSync(shots,{recursive:true});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+let kind='ideas',pace=150,broken=false,current;
+const sets=[[['The bell counts the living','It rings once for every person left on the island. Nine means someone has come back.'],['Sel rings it','There is no bell under the water. Sel strikes a rail in the net-shed, and has for twelve years.'],['The ledger is the bell','Whatever gets written down is what happens. Her mother stopped writing nine to stop it coming.']],
+ [['She writes a nine','Ines puts the nine in the book herself, to see what it does.'],['The page is a forgery','Sel wrote the missing page. Her mother never saw a nine.'],['Tam heard ten','Tam was already on the water, and heard one more than she did.']]];
+let round=0;
+const model=createServer(async(req,res)=>{
+ let body='';for await(const part of req)body+=part;
+ const {messages=[]}=JSON.parse(body||'{}'),system=messages[0]?.content||'';
+ res.writeHead(200,{'content-type':'text/event-stream'});await wait(pace);
+ const answer=v=>res.end('data: '+JSON.stringify({choices:[{delta:{content:typeof v==='string'?v:JSON.stringify(v)}}]})+'\n\ndata: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+ if(system.includes('thinking out loud. Decide'))return answer({kind,subject:kind==='check'?'Can a bell be heard through forty feet of water?':''});
+ if(system.includes('exactly three short ideas'))return answer(broken?'I would love to help!':{ideas:sets[round++%2].map(([title,idea])=>({title,idea}))});
+ if(system.includes('Join these two ideas'))return answer({title:'The count is a roll call',idea:'The bell counts the living, and Sel has been striking the extra one by hand so nobody notices who is missing.'});
+ if(system.includes('Turn this idea into one card'))return answer({title:'The roll call',body:'## What it does\nThe bell rings once for each person alive on Corran.\n\n## What it costs\nAnyone who hears a wrong count has to say so.'});
+ if(system.includes('Suggest eight names'))return answer({names:[['Tom','plain'],['Oriel','a window, and a bird'],['Wick','from the lamp'],['Corin','an island sound']].map(([name,why])=>({name,why}))});
+ if(system.includes('own book, using only'))return answer({answer:'Tam owes money on the mainland. The book does not say to whom.',sources:[{card:'x',quote:'owes money on the mainland'}]});
+ if(system.includes('own words while thinking out loud'))return answer({items:[{card:null,type:'rule',title:'Spring tides',line:'The bell only rings at spring tide.',quote:'the bell only rings at spring tide'}]});
+ if(system.includes('one page of notes'))return answer('## Decided\n- The bell only rings at spring tide.');
+ answer('{}');
+});
+await new Promise(done=>model.listen(0,'127.0.0.1',done));
+async function api(path,method='GET',body){
+ const r=await fetch(base+'/api/'+path,{method,...(body?{body:JSON.stringify(body),headers:{'content-type':'application/json'}}:{})});
+ const data=await r.json();if(!r.ok)throw Error(path+' '+JSON.stringify(data));return data;
+}
+await api('settings','PUT',{provider:'openai',baseUrl:`http://127.0.0.1:${model.address().port}/v1`,apiKey:'local-test',modelWrite:'writer',modelStruct:'struct',budget:60000});
+const browser=await chromium.launch({channel:'chrome',headless:true}),problems=[],serverErrors=[],realError=console.error,realWarn=console.warn;
+console.error=(...a)=>{serverErrors.push(a.map(String).join(' '));realError(...a)};console.warn=(...a)=>{serverErrors.push(a.map(String).join(' '));realWarn(...a)};
+function listen(p,where){
+ current=p;p.setDefaultTimeout(9000);
+ p.on('pageerror',e=>problems.push(where+': '+e.stack));
+ p.on('console',m=>{if(['error','warning'].includes(m.type()))problems.push(where+': '+m.text()+' '+(m.location().url||''))});
+ p.on('response',r=>{if(r.status()>=500)problems.push(where+': '+r.status()+' '+r.url())});
+}
+const context=await browser.newContext({viewport:{width:1360,height:860}}),p=await context.newPage();listen(p,'computer');
+const button=(name,page=p)=>page.getByRole('button',{name,exact:true}).first();
+const fits=(page=p)=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+const heading=(name,page=p)=>page.getByRole('heading',{name,exact:true}).first();
+const say=async(text,page=p)=>{await page.getByLabel('Think out loud').fill(text);await button('Send',page).click()};
+const step=async(name,fn)=>{try{await fn();console.log('PASS',name)}catch(e){await current.screenshot({path:shots+'/failure.png',fullPage:true}).catch(()=>{});console.log('FAIL',name,problems.slice(0,5));throw e}};
+const novel=(await api('novels','POST',{title:'The Ninth Bell'})).novel.id,cards=async()=>(await api('novels/'+novel+'/cards')).cards??(await api('novels/'+novel+'/cards'));
+const url=`${base}/n/${novel}/night`;
+try{
+ await step('an empty book asks what it is about',async()=>{
+  await p.goto(url);await heading('What is it about?').waitFor();await p.screenshot({path:shots+'/1-empty.png'});
+ });
+ const tam=(await api('novels/'+novel+'/cards','POST',{type:'character',title:'Tam Marrow',body:'Tam owes money on the mainland.'})).card;
+ await step('it is reached from the book menu',async()=>{
+  await p.goto(`${base}/n/${novel}/premise`,{waitUntil:'networkidle'});
+  const entry=p.getByRole('button',{name:'Night table',exact:true});
+  if(!await entry.first().isVisible().catch(()=>false))await p.locator('button[aria-haspopup],button:has-text("Views")').first().click();
+  await p.locator('button:visible',{hasText:/^Night table$/}).first().click();await p.waitForURL(/\/night$/);
+ });
+ await step('three ideas arrive while it works',async()=>{
+  await say('Why does the bell ring? I think the bell only rings at spring tide.');
+  await button('Stop').waitFor();await heading('Sel rings it').waitFor();
+  assert.equal(await p.locator('article.slip').count(),3);await p.waitForTimeout(700);await p.screenshot({path:shots+'/2-ideas.png'});
+ });
+ await step('drag one idea onto another to join them, then take them apart',async()=>{
+  await p.locator('article',{hasText:'The bell counts the living'}).dragTo(p.locator('article',{hasText:'Sel rings it'}));
+  await heading('The count is a roll call').waitFor();assert.equal(await p.locator('article.slip').count(),2);
+  await p.waitForTimeout(700);await p.screenshot({path:shots+'/3-joined.png'});
+  await button('Take The count is a roll call apart').click();await heading('Sel rings it').waitFor();
+  await button('Join The bell counts the living').click();await button('Join with Sel rings it').click();await heading('The count is a roll call').waitFor();
+ });
+ await step('set one aside and bring it back',async()=>{
+  await button('Set aside The ledger is the bell').click();await p.getByText('Set aside (1)').click();
+  await button('Bring back The ledger is the bell').click();await heading('The ledger is the bell').waitFor();
+ });
+ await step('make a card, keep it, undo it',async()=>{
+  const before=(await cards()).length;
+  await button('Make a card from The count is a roll call').click();await button('Rule').click();
+  await heading('The roll call').waitFor();await p.waitForTimeout(700);await p.screenshot({path:shots+'/4-card.png',fullPage:true});assert.equal((await cards()).length,before);
+  await button('Keep The roll call').click();await p.getByText('“The roll call” is in your book.').waitFor();assert.equal((await cards()).length,before+1);
+  await button('Undo The roll call').click();await p.getByText('Undone.').waitFor();assert.equal((await cards()).length,before);
+ });
+ await step('names, with the clash marked, and one used',async()=>{
+  kind='names';await say('What should the brother be called?');await heading('Oriel').waitFor();
+  assert.equal(await p.getByText('Close to Tam Marrow').count(),1);
+  await button('Use Oriel').click();await p.getByLabel('Whose name is it?').selectOption(tam.id);await p.waitForTimeout(600);await p.screenshot({path:shots+'/5-names.png',fullPage:true});
+  await button('Rename the card').click();await p.getByText('In use.').waitFor();
+  assert.equal((await api('cards/'+tam.id)).card.title,'Oriel');await button('Undo').click();await p.getByText('In use.').waitFor({state:'detached'});
+ });
+ await step('ask about the book, and follow the source',async()=>{
+  kind='answer';await say('Who does Tam owe?');await p.getByText('“owes money on the mainland”').waitFor();await p.waitForTimeout(600);await p.screenshot({path:shots+'/6-answer.png',fullPage:true});
+  await p.getByRole('link',{name:'Tam Marrow'}).click();await p.waitForURL(/characters/);await p.getByLabel('Think out loud').waitFor({state:'detached'});await p.waitForLoadState('networkidle');await p.goBack();await p.waitForURL(/night$/);await p.getByText('“owes money on the mainland”').waitFor();
+ });
+ await step('a fact check says there is no search set up',async()=>{
+  kind='check';await say('Could you really hear it?');await p.waitForFunction(async n=>(await (await fetch('/api/novels/'+n+'/night')).json()).reply.includes('No web search'),novel);
+  await p.getByText('No web search is set up').first().waitFor();
+ });
+ await step('file what was decided',async()=>{
+  await button('File what we decided').click();await heading('Spring tides').waitFor();
+ });
+ await step('a broken answer says so and loses nothing',async()=>{
+  kind='ideas';broken=true;const before=await p.locator('article.slip').count();await say('And then?');await p.getByRole('alert').waitFor();
+  assert.match(await p.getByRole('alert').innerText(),/broken twice/);assert.equal(await p.locator('article.slip').count(),before);broken=false;
+ });
+ await step('close the page while it works, and find it waiting',async()=>{
+  pace=700;await say('What does Ines do?');await button('Stop').waitFor();await p.goto('about:blank');await wait(2200);await p.goto(url);
+  await heading('She writes a nine').waitFor();pace=60;
+ });
+ await step('a new chat keeps the notes',async()=>{
+  await button('New chat').click();await p.getByText('Notes from the last chat').click();await p.getByText('The bell only rings at spring tide.').first().waitFor();
+ });
+ await step('facts hang under their idea',async()=>{
+  // No search service exists in a test, so only this answer to the page is pretended.
+  await p.route('**/night',async r=>{if(r.request().method()!=='GET'||r.request().resourceType()==='document')return r.fallback();const real=await (await r.fetch()).json();
+   r.fulfill({json:{...real,web:'Pretend Search',slips:[{id:'a',status:'slip',kind:'idea',title:'The rock carries it',body:'She hears it through her feet, not her ears.'},{id:'b',status:'slip',kind:'fact',title:'q',about:'a',body:'A bell under water loses its ring within a second.',fixes:['Make it a knock, not a note.'],facts:[{claim:'Sound travels faster in rock than in water.',quote:'x',url:'https://example.com/rock',source:'Sound in solids',effect:'supports'},{claim:'Water damps a bell quickly.',quote:'x',url:'https://example.com/bell',source:'Bells under water',effect:'weakens'}]},{id:'c',status:'slip',kind:'search',title:'Look this up?',body:'Can a bell be heard through forty feet of water?'}]}})});
+  await p.goto(url);await p.getByText('Ways to make it hold:').waitFor();await p.waitForTimeout(700);await p.screenshot({path:shots+'/7-facts.png',fullPage:true});await p.unrouteAll();
+ });
+ await step('keyboard alone, with motion off',async()=>{
+  const still=await browser.newContext({viewport:{width:1100,height:760},reducedMotion:'reduce'}),k=await still.newPage();listen(k,'keyboard');
+  await k.goto(url);await k.getByLabel('Think out loud').waitFor();
+  const reach=async name=>{for(let i=0;i<70;i++){await k.keyboard.press('Tab');if(await k.evaluate(n=>{const a=document.activeElement;return (a?.getAttribute('aria-label')||a?.textContent||'').trim()===n},name))return}throw Error('Tab never reached '+name)};
+  await reach('Think out loud');await k.keyboard.type('Go on.');await k.keyboard.press('Enter');await heading('Sel rings it',k).waitFor();
+  await reach('Join The bell counts the living');await k.keyboard.press('Enter');await reach('Join with Sel rings it');await k.keyboard.press('Enter');await heading('The count is a roll call',k).waitFor();
+  assert.equal(await k.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length),0,'Something still moves');
+  await still.close();current=p;
+ });
+ await step('on a phone',async()=>{
+  const phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');
+  await m.goto(url);await heading('The count is a roll call',m).waitFor();await m.waitForTimeout(700);await m.screenshot({path:shots+'/8-phone.png'});assert(await fits(m),'Sideways scrolling on a phone');
+  kind='names';await say('Names for the ferry?',m);await heading('Oriel',m).waitFor();assert(await fits(m),'Sideways scrolling with names');await phone.close();current=p;
+ });
+ assert(await fits(),'Sideways scrolling');
+ assert.deepEqual(problems,[],'Browser console');assert.deepEqual(serverErrors.filter(x=>!/Night table:/.test(x)),[],'Server log');
+ console.log('PASS no console or server errors',serverErrors);
+}finally{await browser.close();model.closeAllConnections();model.close()}
+process.exit(0);

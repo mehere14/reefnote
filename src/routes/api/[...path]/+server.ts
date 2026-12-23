@@ -1,4 +1,5 @@
 import {deskAction,deskState} from '$lib/server/desk/api';
+import {nightAction,nightState} from '$lib/server/desk/night';
 import {memory} from '$lib/server/ai/theatre-memory';
 import {outline,createPlannedScene} from '$lib/server/ai/theatre-outline';
 import {trace} from '$lib/server/ai/theatre-trace';
@@ -31,6 +32,8 @@ const laneResponse=await handleLanes(event);if(laneResponse)return laneResponse;
 const styleResponse=await handleStyle(event);if(styleResponse)return styleResponse;
 const groupResponse=await handleGroups(request,url.pathname.slice(5).split('/'));if(groupResponse)return groupResponse;
 if(kind==='novels'){
+ if(id&&action==='night'&&method==='GET')return json(nightState(id));
+ if(id&&action==='night'&&method==='POST')return json(nightAction(id,await body()));
  if(id&&action==='desk'&&method==='GET')return json(deskState(id,url.searchParams.get('scene')));
  if(id&&action==='desk'&&method==='POST')return await deskAction(id,await body(),url,handleAI,request.signal);
  if(id&&action==='memory'&&['GET','POST'].includes(method))return memory(id,method==='POST'?await body():undefined);

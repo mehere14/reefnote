@@ -50,9 +50,9 @@ export function direction(steer:Steer){
  return (chosen.length?'\n\nThe writer has decided:\n'+chosen.join('\n'):'')+(notes.length?'\n\nNotes the writer gave while you were writing. Follow them from here on, and never mention them in the prose:\n'+notes.join('\n'):'');
 }
 
-async function ask<T>(schema:z.ZodType<T,z.ZodTypeDef,unknown>,provider:Provider,model:string,system:string,content:string,maxTokens:number,signal:AbortSignal){
+export async function ask<T>(schema:z.ZodType<T,z.ZodTypeDef,unknown>,provider:Provider,model:string,system:string,content:string,output:number|{maxTokens:number},signal:AbortSignal,temperature=.1){
  let raw='';
- for await(const delta of provider.stream({model,system,messages:[{role:'user',content}],maxTokens,temperature:.1,requireCompleteDraft:true,signal}))raw+=delta;
+ for await(const delta of provider.stream({model,system,messages:[{role:'user',content}],...(typeof output==='number'?{maxTokens:output}:output),temperature,requireCompleteDraft:true,signal}))raw+=delta;
  return schema.parse(jsonReply(raw));
 }
 const soon=(signal:AbortSignal)=>AbortSignal.any([signal,AbortSignal.timeout(60000)]);
