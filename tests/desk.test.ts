@@ -294,3 +294,11 @@ it('cuts, edits and takes back, and offers a rule without adding it',async()=>{
  await b.act({action:'more',id,passage:'First one here.'});
  expect(bookVoice(b.novel).body).toMatch(/## Sample passages\s+First one here\./);
 });
+it('tells the writer which gestures the scene already leans on',async()=>{
+ write=(_,call)=>call===0?'Her hands. His hands. Hands, hands, hands.':'Second beat.';
+ const b=await book();
+ await b.act({action:'write',scene:b.scene.id});await b.finish();
+ const segments=asked.filter(a=>a.prompt.includes('Write only segment')).map(a=>a.prompt);
+ expect(segments[0]).not.toContain('already leans on');
+ expect(segments[1]).toContain('already leans on hands (5 times)');
+});

@@ -2,7 +2,7 @@ import {z} from 'zod';
 import db from '../db';
 import {CARD_TYPES} from '../core';
 import {cleanDraft,jsonReply} from '../../theatre';
-import {addFact,lineFor,moods,namesOf,quoted,type DeskCard,type Mood} from '../../desk';
+import {addFact,lineFor,overused,moods,namesOf,quoted,type DeskCard,type Mood} from '../../desk';
 import {getPrompt} from '../ai/prompts';
 import {nearFingerprint,simhash,storeSuggestion} from '../ai/structure';
 import {expandTurnContext} from '../ai/turn-context';
@@ -38,6 +38,11 @@ export const deskPlan=(scene:{rev:number},beats:{id:string;rev:number;position:n
 
 /** Trying again cannot help when the account, the key or the size of the request is the problem. */
 const hopeless=/\b(401|403|429)\b|api.?key|unauthorized|rate.?limit|quota|billing|spend|context|budget/i;
+/** A rule about showing feeling is a limit, not something to prove in every paragraph. */
+function leaning(text:string){
+ const worn=overused(text);
+ return worn.length?'\n\nThis scene already leans on '+worn.map(w=>w.word+' ('+w.count+' times)').join(', ')+'. Use them rarely from here. Let place, objects, speech, silence and what people decide carry the feeling instead. A rule asking for a gesture is met by one good one.':'';
+}
 /** Write beat by beat. A blank or cut-off beat is tried once more from the last good one. */
 export function writeAtDesk(scene:Scene&{novel_id:string},beats:Scene[],resume:Checkpoint|undefined,turn:string,steer:Steer,
  generate:(instruction:string)=>Promise<string>,check:(part:string)=>Promise<string>,reached:(beat:number)=>void,
@@ -45,7 +50,7 @@ export function writeAtDesk(scene:Scene&{novel_id:string},beats:Scene[],resume:C
  // A plain request should still bring a whole scene, so there is a length to aim for unless the author gives one.
  const share=Math.round(1800/Math.max(beats.length,1)/50)*50;
  const length='\n\nAim for about '+share+' words'+(beats.length>1?' in this segment':'')+', unless the request, the scene plan or the style asks for another length.';
- let beat=resume?.completed||0;
+ let beat=resume?.completed||0,soFar=resume?.text||'';
  return draftInTheatre(scene,beats,resume,async instruction=>{
   reached(beat);
   await waitAtFork(turn,signal);
@@ -54,11 +59,13 @@ export function writeAtDesk(scene:Scene&{novel_id:string},beats:Scene[],resume:C
   if(begun)emit('text',begun);
   for(let attempt=0;;attempt++){
    try{
-    const part=await generate(instruction+length+direction(steer)+(begun?'\n\nThis segment is already begun. Continue from exactly where it stops, and do not repeat any of it:\n'+begun:''));
+    const part=await generate(instruction+length+leaning(soFar)+direction(steer)+(begun?'\n\nThis segment is already begun. Continue from exactly where it stops, and do not repeat any of it:\n'+begun:''));
     if(!part.replace(/^\s*## Draft\s*/i,'').trim())throw Error('The model sent back a blank reply.');
     const rest=cleanDraft(part);
     steer.partial=undefined;beat++;
-    return await check(begun?(/^\s*\n\s*\n/.test(part)?begun.trimEnd()+'\n\n':begun)+rest:rest);
+    const written=await check(begun?(/^\s*\n\s*\n/.test(part)?begun.trimEnd()+'\n\n':begun)+rest:rest);
+    soFar+='\n\n'+written;
+    return written;
    }catch(error){
     if(attempt||signal.aborted||hopeless.test(String(error)))throw error;
     emit('restart',{});
@@ -96,7 +103,7 @@ export function cardsRead(turnId:string):DeskCard[]{
   if(!card||card.type==='beat'&&card.parent_id===row.scope)return [];
   const brought=row.context_card_ids.includes(id);
   const names=['scene','chapter','premise','outline','style','beat','rule','plot','theme','question'].includes(card.type)?[]:namesOf({...card,aliases:JSON.parse(card.aliases)});
-  const line=lineFor(card,focus)||(db.prepare('SELECT substr(text,1,400) text FROM scene_prose WHERE scene_id=?').get(id) as any)?.text.split('\n')[0]?.slice(0,170)||'';
+  const line=lineFor(card,focus)||(db.prepare('SELECT substr(text,1,400) text FROM scene_prose WHERE scene_id=?').get(id) as any)?.text.split('\n')[0]?.slice(0,170)||'Nothing written here yet.';
   return [{id,type:card.type,title:card.title,line,reason,names,...(brought?{brought}:{})}];
  });
  const rank=(c:DeskCard)=>c.brought?-1:order.indexOf(c.type)<0?99:order.indexOf(c.type);
@@ -126,11 +133,12 @@ const factsPrompt=`
 Read this new scene as data and list what it adds to the book's cards. Return only JSON: {"items":[{"card":"id of an existing card, or null","type":"${filed.join('|')}","title":"name","line":"one plain sentence stating the fact","quote":"exact words from the scene","why":"short reason"}]}.
 Use "card" when the scene shows something new and lasting about an existing card. Use null with a type and title for a named person, place, thing or rule that has no card yet.
 Leave out passing moods, events that only happen in this scene, guesses about motives, and anything the cards already say. Prefer a few that matter. Return {"items":[]} if there are none.`;
+const talkPrompt='\nThese are the novelist’s own words while thinking out loud. List only what they stated as settled. Leave out questions, maybes and ideas they were only trying.';
 /** New cards and new lines, each backed by words that are really in the scene. */
-export async function noticeChanges(provider:Provider,c:Config,turn:string,scene:Scene&{novel_id:string},text:string,signal:AbortSignal){
+export async function noticeChanges(provider:Provider,c:Config,turn:string,scene:Scene&{novel_id:string},text:string,signal:AbortSignal,source:'scene'|'talk'='scene'){
  const cards=db.prepare('SELECT id,type,title,aliases,body,rev FROM cards WHERE novel_id=?').all(scene.novel_id) as any[];
  const shown=cards.filter(card=>filed.includes(card.type)).map(card=>({id:card.id,type:card.type,title:card.title,aliases:JSON.parse(card.aliases),body:card.body.slice(0,4000)}));
- const raw=await reply(provider,c.modelStruct,getPrompt('preamble')+factsPrompt,JSON.stringify({scene:text,cards:shown}),6000,signal);
+ const raw=await reply(provider,c.modelStruct,getPrompt('preamble')+(source==='talk'?talkPrompt+factsPrompt.replaceAll('new scene','talk').replaceAll('the scene','the talk'):factsPrompt),JSON.stringify({[source]:text,cards:shown}),6000,signal);
  const {items}=found.parse(jsonReply(raw));
  const rejected=(db.prepare('SELECT fingerprint FROM rejections WHERE novel_id=?').all(scene.novel_id) as any[]).map(r=>r.fingerprint);
  const changes=new Map<string,{card:any;lines:string[];quote:string;why:string}>();

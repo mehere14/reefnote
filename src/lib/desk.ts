@@ -66,10 +66,12 @@ export function quoteTie(text:string,card:string,quote:string):Tie|null{
 }
 
 /** The line of a card that matters most to this scene, in the card's own words. */
-export function lineFor(card:{title:string;body:string},focus:string){
+export function lineFor(card:{title:string;body:string;type?:string},focus:string){
  const wanted=new Set(words(focus).map(stem));
  for(const own of words(card.title))wanted.delete(stem(own));
- const lines=card.body.split('\n').filter(l=>!/^\s*#/.test(l)).map(l=>l.replace(/^\s*(?:[-*+]|\d+\.)\s+/,'').trim()).filter(Boolean)
+ // On a person's card, a standing rule about how to write them says nothing about who they are.
+ const facts=card.type==='style'?card.body:card.body.replace(/^## Rules from you[^\n]*\n(?:(?!## )[^\n]*(?:\n|$))*/m,'');
+ const lines=facts.split('\n').filter(l=>!/^\s*#/.test(l)).map(l=>l.replace(/^\s*(?:[-*+]|\d+\.)\s+/,'').trim()).filter(Boolean)
   .flatMap(l=>sentences(l).map(s=>s.text.trim())).filter(Boolean);
  let best=lines[0]||'',score=0;
  for(const line of lines){
@@ -100,4 +102,29 @@ export function addUnder(body:string,heading:string,line:string){
 export function changedLines(before:string,after:string){
  const old=new Set(paragraphs(before).flatMap(p=>sentences(p).map(s=>s.text)));
  return paragraphs(after).flatMap(p=>sentences(p).map(s=>s.text)).filter(s=>!old.has(s));
+}
+
+/** Something on the night table. It is never part of the book until the writer keeps it as a card or a name. */
+export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact';title:string;body:string;about?:string;from?:string[];
+ clash?:string;chosen?:{card:string;was:string};sources?:{card:string;title:string;type:string;quote:string}[];
+ facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[]};
+const letters=(name:string)=>name.normalize('NFD').toLowerCase().replace(/[^\p{L}]/gu,'');
+function apart(a:string,b:string){
+ let row=Array.from({length:b.length+1},(_,i)=>i);
+ for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(next[j-1]+1,row[j]+1,row[j-1]+(a[i-1]===b[j-1]?0:1));row=next}
+ return row[b.length];
+}
+/** The name already in the book that a reader could confuse with this one, or an empty string. */
+export function clash(name:string,taken:string[]){
+ const parts=(n:string)=>n.split(/[\s-]+/).map(letters).filter(w=>w.length>2&&!common.has(w));
+ for(const used of taken)for(const a of parts(name))for(const b of parts(used)){
+  if(a===b||a[0]===b[0]&&Math.min(a.length,b.length)>2&&apart(a,b)<=(Math.max(a.length,b.length)>5?2:1))return used;
+ }
+ return '';
+}
+
+const gestures=['hand','finger','knuckle','palm','thumb','eye','gaze','jaw','breath','shoulder','throat','chest','heart','stomach'];
+/** Gestures a scene leans on. A rule such as “show it in her hands” otherwise turns up in every paragraph. */
+export function overused(text:string,limit=5){
+ return gestures.flatMap(g=>{const n=text.match(new RegExp('\\b(?:fore)?'+g+'(?:e?s)?\\b','gi'))?.length||0;return n>=limit?[{word:g+'s',count:n}]:[]}).map(x=>x.word==='breaths'?{...x,word:'breath'}:x);
 }
