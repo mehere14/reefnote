@@ -3,16 +3,14 @@ import {z} from 'zod';
 import db from '../db';
 import {CARD_TYPES,CoreError,getNovel,updateCard} from '../core';
 import {clash,quoted,type Slip} from '../../desk';
-import {providerFactory} from '../ai/api';
 import {assemble} from '../ai/context';
-import {activeChat,newChat} from '../ai/chats';
+import {activeChat} from '../ai/chats';
 import {getPrompt} from '../ai/prompts';
-import {draftOutput,providerError,type Config,type Provider} from '../ai/providers';
 import {researchTool,usableResults} from '../ai/research-tool';
 import {getConfig} from '../ai/settings';
 import {recall,recalledText} from '../ai/theatre-recall';
 import {noticeChanges} from './draft';
-import {ask} from './steer';
+import {tableAt,type Kit} from './table';
 
 /** The night table keeps its own chat for each book. */
 export const night='night';
@@ -30,33 +28,7 @@ const action=z.discriminatedUnion('action',[
  z.object({action:z.literal('file')}),
  z.object({action:z.literal('stop')}),
 ]);
-type Job={turn:string;said:string;status:string;abort:AbortController};
-const jobs=new Map<string,Job>();
-type Kit={novel:string;turn:string;c:Config;provider:Provider;signal:AbortSignal;status:(message:string)=>void};
-
-const slipRows=(novel:string,where:string,...args:unknown[])=>(db.prepare(`SELECT id,status,payload,created_at FROM suggestions WHERE novel_id=? AND scope='${night}' AND fingerprint LIKE 'slip:%' AND ${where} ORDER BY created_at,rowid`).all(novel,...args) as any[])
- .map((r):Slip=>({...JSON.parse(r.payload),id:r.id,status:r.status}));
-function slip(novel:string,wanted:string,status:string[]=['slip']){
- const found=slipRows(novel,'id=?',wanted)[0];
- if(!found||!status.includes(found.status))throw new CoreError(404,'That slip is no longer on the table.');
- return found;
-}
-/** A slip is a suggestion nothing can accept, so leaving it on the table can never change the book. */
-function lay(kit:Kit,slips:Omit<Slip,'id'|'status'>[]){
- const add=db.prepare(`INSERT INTO suggestions(id,novel_id,turn_id,origin,scope,action,payload,what,why,preview,fingerprint,status,created_at) VALUES(?,?,?,'ai','${night}','create_card',?,?,'',?,?,'slip',?)`);
- db.transaction(()=>slips.forEach(s=>{const key=ulid();add.run(key,kit.novel,kit.turn,JSON.stringify(s),s.title,s.body.slice(0,600),'slip:'+key,Date.now())}))();
-}
-const mark=(slipId:string,status:string)=>db.prepare('UPDATE suggestions SET status=?,resolved_at=? WHERE id=?').run(status,status==='slip'?null:Date.now(),slipId);
-const change=(slipId:string,more:object)=>{const row=db.prepare('SELECT payload FROM suggestions WHERE id=?').get(slipId) as any;db.prepare('UPDATE suggestions SET payload=? WHERE id=?').run(JSON.stringify({...JSON.parse(row.payload),...more}),slipId)};
-function say(novel:string,role:'user'|'assistant',words:string){
- const chat=activeChat(novel,night)||newChat(novel,night);
- db.prepare('INSERT INTO messages(id,novel_id,scope,role,text,chat_id,created_at) VALUES(?,?,?,?,?,?,?)').run(ulid(),novel,night,role,words,chat.id,Date.now());
-}
-const strong=async<T>(kit:Kit,schema:z.ZodType<T,z.ZodTypeDef,unknown>,system:string,content:string)=>{
- for(let attempt=0;;attempt++)try{return await ask(schema,kit.provider,kit.c.modelWrite,system,content,draftOutput(kit.c,8192),kit.signal,kit.c.temps?.write??.9)}
- catch(error){if(attempt||kit.signal.aborted||!(error instanceof z.ZodError||error instanceof SyntaxError))throw error;kit.status('That came back broken, so it is trying again')}
-};
-const light=<T>(kit:Kit,schema:z.ZodType<T,z.ZodTypeDef,unknown>,system:string,content:string,max=2000)=>ask(schema,kit.provider,kit.c.modelStruct,system,content,max,AbortSignal.any([kit.signal,AbortSignal.timeout(90000)]));
+const {jobs,slipRows,slip,lay,mark,change,say,begin,strong,light,progress}=tableAt(night);
 const book=(kit:Kit,said:string)=>assemble(kit.novel,'premise','brainstorm',said,kit.c,1,true,false,[],undefined,night).text;
 const table=(novel:string)=>JSON.stringify({on_the_table:slipRows(novel,"status='slip'").filter(s=>s.kind==='idea').slice(-12).map(s=>({title:s.title,idea:s.body})),set_aside:slipRows(novel,"status='aside'").filter(s=>s.kind==='idea').slice(-20).map(s=>s.title)});
 
@@ -165,27 +137,6 @@ async function file(kit:Kit){
  if((db.prepare('SELECT count(*) n FROM suggestions WHERE turn_id=?').get(kit.turn) as any).n===before)say(kit.novel,'assistant','I found nothing settled enough to file. Say it plainly, such as “Tam owes money on the mainland”, and I will.');
 }
 
-function begin(novel:string,said:string,work:(kit:Kit)=>Promise<unknown>){
- if(jobs.has(novel))throw new CoreError(409,'It is still working on the last thing you asked.');
- const c=getConfig();
- if(!c)throw new CoreError(400,'Add an AI provider in Settings to use the night table.');
- const chat=activeChat(novel,night)||newChat(novel,night),turn=ulid(),abort=new AbortController();
- // Its own status keeps the sweep for lost streams away from this turn.
- db.prepare("INSERT INTO turns(id,novel_id,scope,flow,status,model_write,model_struct,created_at,chat_id) VALUES(?,?,?,'desk_night','night',?,?,?,?)").run(turn,novel,night,c.modelWrite,c.modelStruct,Date.now(),chat.id);
- const job:Job={turn,said,status:'Reading what you said',abort};
- jobs.set(novel,job);
- const end=db.prepare('UPDATE turns SET status=?,error=?,finished_at=? WHERE id=?');
- // It carries on when the page closes. The result is waiting on the table.
- void (async()=>{
-  try{await work({novel,turn,c,provider:providerFactory(c),signal:abort.signal,status:m=>{job.status=m}});end.run('done',null,Date.now(),turn)}
-  catch(error){
-   if(!abort.signal.aborted&&!(error instanceof CoreError))console.warn('Night table:',error instanceof Error?error.message:error);
-   end.run('error',abort.signal.aborted?'Stopped.':error instanceof CoreError?error.message:error instanceof z.ZodError||error instanceof SyntaxError?'The answer came back broken twice. Nothing was changed. Try again.':providerError(error),Date.now(),turn);
-  }finally{jobs.delete(novel)}
- })();
- return {working:true};
-}
-
 export function nightAction(novel:string,input:unknown){
  getNovel(novel);
  const op=action.parse(input);
@@ -238,8 +189,7 @@ export function nightAction(novel:string,input:unknown){
 export function clearTable(novel:string){db.prepare(`UPDATE suggestions SET status='aside',resolved_at=? WHERE novel_id=? AND scope='${night}' AND status='slip'`).run(Date.now(),novel)}
 
 export function nightState(novel:string){
- const info=getNovel(novel) as any,job=jobs.get(novel),chat=activeChat(novel,night);
- const last=db.prepare("SELECT id,status,error FROM turns WHERE novel_id=? AND flow='desk_night' ORDER BY created_at DESC,rowid DESC LIMIT 1").get(novel) as any;
+ const info=getNovel(novel) as any,chat=activeChat(novel,night),{working,error,last}=progress(novel);
  const messages=chat?(db.prepare('SELECT role,text FROM messages WHERE chat_id=? ORDER BY created_at DESC,rowid DESC LIMIT 30').all(chat.id) as {role:string;text:string}[]).reverse():[];
  // Whatever was laid on the table speaks for itself. A reply that laid nothing down has to be shown.
  const final=messages.at(-1),laid=last&&db.prepare('SELECT 1 FROM suggestions WHERE turn_id=? LIMIT 1').get(last.id);
@@ -250,8 +200,7 @@ export function nightState(novel:string){
   return {id:s.id,kind:s.action==='create_card'?'new':'changed',type:p.type||s.card_type,title:p.title||s.card_title,line:p.line||p.body||'',why:s.why,quote:p.quote||'',card:s.target_card_id,status:s.status};
  });
  return {novel:{id:info.id,title:info.title},ready:!!getConfig(),web:researchTool()?.name||null,empty:!(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND type NOT IN ('premise','outline','style') LIMIT 1").get(novel))&&!(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND type='premise' AND trim(body)!=''").get(novel)),
-  working:job?{status:job.status,said:job.said}:null,
-  error:job||!last?'':last.status==='night'?'That was interrupted before it finished. Ask again.':last.status==='error'&&last.error!=='Stopped.'?last.error:'',
+  working,error,
   question:messages.filter(m=>m.role==='user').at(-1)?.text||'',reply:spoke,
   slips:slipRows(novel,"status='slip'"),aside:slipRows(novel,"status='aside'").filter(s=>['idea','name'].includes(s.kind)).slice(-20).reverse(),changes,notes,
   cards:db.prepare("SELECT id,type,title FROM cards WHERE novel_id=? AND type IN ('character','group','setting','object') ORDER BY type,title").all(novel),types:types.filter(t=>CARD_TYPES.includes(t))};

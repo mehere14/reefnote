@@ -105,9 +105,16 @@ export function changedLines(before:string,after:string){
 }
 
 /** Something on the night table. It is never part of the book until the writer keeps it as a card or a name. */
-export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact';title:string;body:string;about?:string;from?:string[];
+export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review';title:string;body:string;about?:string;from?:string[];
  clash?:string;chosen?:{card:string;was:string};sources?:{card:string;title:string;type:string;quote:string}[];
- facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[]};
+ facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[];
+ /** A beat in pencil on the board. `lane` is a card, and a chapter that does not exist yet has only a title. */
+ lane?:string|null;chapter?:string|null;chapterTitle?:string;scene?:string;made?:{batch:string;beat:string;scene?:string;chapter?:string;lane?:string};
+ notes?:BeatNote[]};
+export type BeatNote={beat:string;about:string;verdict:'weak'|'strong';why:string;fix:string};
+export type BoardBeat={id:string;title:string;body:string;lane:string|null;chapter:string;scene:{id:string;title:string}|null;pencil:boolean;written:boolean;note?:BeatNote};
+/** A plot pulled out of old chats. Points are numbered from 1, and paragraphs name the ones they came from. */
+export type PulledPlot={paragraphs:{text:string;from:number[]}[];points:{text:string;quote:string;chat:string;date:number}[];left:{point:number;why:string}[];unread:number};
 const letters=(name:string)=>name.normalize('NFD').toLowerCase().replace(/[^\p{L}]/gu,'');
 function apart(a:string,b:string){
  let row=Array.from({length:b.length+1},(_,i)=>i);

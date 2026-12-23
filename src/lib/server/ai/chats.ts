@@ -6,6 +6,7 @@ export const storyMessages="(turn_id IS NULL OR turn_id NOT IN (SELECT turn_id F
 export function activeChat(novel:string,scope:string):any {
  return db.prepare('SELECT * FROM chats WHERE novel_id=? AND scope=? AND archived_at IS NULL').get(novel,scope);
 }
+const deskPlaces:Record<string,string>={night:'Night table',board:'Board'};
 export function newChat(novel:string,scope:string):any {
  return db.transaction(()=>{
   const card=db.prepare('SELECT type,title FROM cards WHERE novel_id=? AND id=?').get(novel,scope) as any;
@@ -13,7 +14,7 @@ export function newChat(novel:string,scope:string):any {
   const first=!db.prepare('SELECT id FROM chats WHERE novel_id=? AND scope=?').get(novel,scope);
   const now=Date.now(),id=ulid();
   db.prepare('UPDATE chats SET archived_at=? WHERE novel_id=? AND scope=? AND archived_at IS NULL').run(now,novel,scope);
-  db.prepare('INSERT INTO chats(id,novel_id,scope,card_type,card_name,created_at) VALUES(?,?,?,?,?,?)').run(id,novel,scope,card?.type||(subplot?.kind||'section'),card?.title||subplot?.title||scope,now);
+  db.prepare('INSERT INTO chats(id,novel_id,scope,card_type,card_name,created_at) VALUES(?,?,?,?,?,?)').run(id,novel,scope,card?.type||(subplot?.kind||'section'),card?.title||subplot?.title||deskPlaces[scope]||scope,now);
   if(first){
    db.prepare('UPDATE messages SET chat_id=? WHERE novel_id=? AND scope=? AND chat_id IS NULL').run(id,novel,scope);
    db.prepare('UPDATE turns SET chat_id=? WHERE novel_id=? AND scope=? AND chat_id IS NULL').run(id,novel,scope);

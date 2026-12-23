@@ -1,0 +1,103 @@
+import {beforeEach,expect,it} from 'vitest';
+const db=(await import('../src/lib/server/db')).default;
+const routes=await import('../src/routes/api/[...path]/+server');
+const ai=await import('../src/lib/server/ai/api');
+const {newChat}=await import('../src/lib/server/ai/chats');
+let answers:Record<string,(content:string)=>unknown>,asked:{system:string;content:string}[];
+const provider:any={async *stream(o:any){
+ const content=o.messages[0].content;asked.push({system:o.system,content});
+ for(const [key,answer] of Object.entries(answers))if(o.system.includes(key)){const out=await answer(content);yield typeof out==='string'?out:JSON.stringify(out);return}
+ throw Error('Unexpected request: '+o.system.slice(0,80));
+}};
+async function json(method:string,path:string,body?:unknown){
+ const url=new URL('http://localhost/api/'+path),request=new Request(url,{method,...(body===undefined?{}:{body:JSON.stringify(body),headers:{'content-type':'application/json'}})});
+ const r:Response=await (routes as any)[method]({request,url,params:{path:url.pathname.slice(5)}});return {status:r.status,body:await r.json()};
+}
+async function book(){
+ const id=(await json('POST','novels',{title:'The Ninth Bell'})).body.novel.id,root='novels/'+id;
+ const add=async(type:string,title:string,body='')=>(await json('POST',root+'/cards',{type,title,body})).body.card;
+ const ines=await add('character','Ines Marrow','Keeps the light.'),tam=await add('character','Tam Marrow','Owes money.'),one=await add('chapter','The count');
+ const state=async()=>(await json('GET',root+'/board')).body,act=(body:object)=>json('POST',root+'/board',body);
+ const settled=async()=>{for(let i=0;i<400;i++){const s=await state();if(!s.working)return s;await new Promise(r=>setTimeout(r,5))}throw Error('never finished')};
+ answers['Break the plot into beats']=()=>({beats:[
+  {title:'Nine bells',what:'Ines hears a ninth.',lane:ines.id,chapter:one.id,scene:'One too many'},
+  {title:'Tam rows out',what:'He goes anyway.',lane:tam.id,chapter:null,chapter_title:'The channel',scene:'The slip'},
+  {title:'Sel stops her',what:'He stands on the rope.',lane:'made up',chapter:null,chapter_title:'the channel',scene:'The slip'}]});
+ return {id,root,ines,tam,one,state,act,settled,run:async(action:string)=>{expect((await act({action})).status).toBe(200);return settled()}};
+}
+const types=(id:string)=>Object.fromEntries((db.prepare('SELECT type,count(*) n FROM cards WHERE novel_id=? GROUP BY type').all(id) as any[]).map(r=>[r.type,r.n]));
+beforeEach(()=>{
+ if(!db.memory)throw Error('Test database must be in memory');
+ asked=[];answers={};ai.setProviderFactory(()=>provider);
+ db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('ai',?)").run(JSON.stringify({provider:'openai',modelWrite:'writer',modelStruct:'light'}));
+});
+it('lays beats in pencil, and Keep gives each its lane, chapter and scene, with one Undo',async()=>{
+ const b=await book(),before=types(b.id);
+ let s=await b.run('beats');
+ expect(s.beats.map((x:any)=>[x.title,x.pencil,x.lane])).toEqual([['Nine bells',true,b.ines.id],['Tam rows out',true,b.tam.id],['Sel stops her',true,null]]);
+ expect(s.chapters.map((c:any)=>[c.title,c.pencil])).toEqual([['The count',false],['The channel',true],['the channel',true]]);
+ expect(types(b.id)).toEqual(before);
+ await b.act({action:'move',id:s.beats[2].id,lane:b.tam.id,chapter:'new:The channel'});
+ expect((await b.act({action:'keep',ids:s.beats.map((x:any)=>x.id)})).status).toBe(200);
+ s=await b.state();
+ expect(s.chapters.map((c:any)=>[c.title,c.pencil])).toEqual([['The count',false],['The channel',false]]);
+ expect(s.beats.every((x:any)=>!x.pencil&&x.lane&&x.scene)).toBe(true);
+ // Beats that happen together share one scene.
+ expect(s.beats[1].scene.id).toBe(s.beats[2].scene.id);expect(types(b.id)).toMatchObject({chapter:2,scene:2,beat:3});
+ expect(s.next.title).toBe('One too many');
+ expect((await json('GET',b.root+'/desk?scene='+s.next.scene)).body.scene.id).toBe(s.next.scene);
+ expect((await b.act({action:'undo-keep',batch:s.lastKept})).status).toBe(200);
+ expect(types(b.id)).toEqual(before);
+ s=await b.state();expect(s.beats).toHaveLength(3);expect(s.beats.every((x:any)=>x.pencil)).toBe(true);expect(s.lanes).toHaveLength(2);
+});
+it('undo refuses to lose a beat the writer has changed',async()=>{
+ const b=await book();let s=await b.run('beats');
+ await b.act({action:'keep',ids:[s.beats[0].id]});s=await b.state();
+ const beat=s.beats.find((x:any)=>!x.pencil),card=(await json('GET','cards/'+beat.id)).body.card;
+ await json('PATCH','cards/'+beat.id,{body:'My words.',baseRev:card.rev});
+ expect((await b.act({action:'undo-keep',batch:s.lastKept})).status).toBe(409);
+ expect((await json('GET','cards/'+beat.id)).body.card.body).toBe('My words.');
+});
+it('moves a kept beat with its scene, and gives a beat that leaves company a scene of its own',async()=>{
+ const b=await book();let s=await b.run('beats');
+ await b.act({action:'move',id:s.beats[2].id,lane:b.tam.id,chapter:'new:The channel'});
+ await b.act({action:'keep',ids:s.beats.map((x:any)=>x.id)});s=await b.state();
+ const channel=s.chapters[1].id,[nine,tam,sel]=s.beats,scene=nine.scene.id;
+ expect((await b.act({action:'move',id:nine.id,lane:b.tam.id,chapter:channel})).status).toBe(200);
+ s=await b.state();let now=s.beats.find((x:any)=>x.id===nine.id);
+ expect([now.chapter,now.lane,now.scene.id]).toEqual([channel,b.tam.id,scene]);
+ await b.act({action:'move',id:sel.id,lane:b.ines.id,chapter:b.one.id});
+ s=await b.state();now=s.beats.find((x:any)=>x.id===sel.id);
+ expect([now.chapter,now.lane]).toEqual([b.one.id,b.ines.id]);
+ expect(now.scene.id).not.toBe(tam.scene.id);expect(s.beats.find((x:any)=>x.id===tam.id).scene.id).toBe(tam.scene.id);
+});
+it('judges the structure without changing it, and drops a note once its beat is rewritten',async()=>{
+ const b=await book();let s=await b.run('beats');
+ await b.act({action:'keep',ids:s.beats.map((x:any)=>x.id)});s=await b.state();
+ const before=types(b.id),[first,second]=s.beats;
+ answers['Judge the structure']=()=>({summary:'The middle sags.',notes:[{beat:first.id,verdict:'strong',why:'It starts everything.',fix:''},{beat:second.id,verdict:'weak',why:'Nothing follows.',fix:'Let him see the page.'},{beat:'nobody',verdict:'weak',why:'x',fix:''}]});
+ s=await b.run('review');
+ expect(s.review.body).toBe('The middle sags.');expect(s.beats.map((x:any)=>x.note?.verdict)).toEqual(['strong','weak',undefined]);expect(types(b.id)).toEqual(before);
+ const card=(await json('GET','cards/'+second.id)).body.card;
+ await json('PATCH','cards/'+second.id,{body:'Rewritten.',baseRev:card.rev});
+ expect((await b.state()).beats.find((x:any)=>x.id===second.id).note).toBeUndefined();
+});
+it('pulls one plot from old chats, checks every quote, and lists what was left out',async()=>{
+ const b=await book();
+ const say=(text:string)=>{const chat=newChat(b.id,'plots');db.prepare("INSERT INTO messages(id,novel_id,scope,role,text,chat_id,created_at) VALUES(?,?,'plots','user',?,?,?)").run('m'+Math.random(),b.id,text,chat.id,Date.now())};
+ say('The bell rings nine because the sea took nine.');say('Sel kept the page her mother cut out.');
+ answers['List what it settles']=content=>content.includes('nine')?{points:[{text:'Nine drowned.',quote:'the sea took nine'},{text:'Invented.',quote:'never said at all'}]}:{points:[{text:'Sel has the page.',quote:'Sel kept the page'}]};
+ answers['into one plot']=()=>({title:'The count',paragraphs:[{text:'Nine drowned, and the bell counts them.',from:[1,9]}],left_out:[]});
+ const s=await b.run('plot');
+ expect(s.chats).toBe(2);
+ expect(s.plot).toMatchObject({status:'pending',title:'The count',paragraphs:[{from:[1]}],left:[{point:2,why:'Not used'}],unread:0});
+ expect(s.plot.points).toHaveLength(2);
+ expect((await json('POST',b.root+'/desk',{action:'keep',id:s.plot.id})).status).toBe(200);
+ expect((db.prepare("SELECT body FROM cards WHERE novel_id=? AND type='plot'").get(b.id) as any).body).toBe('Nine drowned, and the bell counts them.');
+ expect((await json('POST',b.root+'/desk',{action:'undo',id:s.plot.id})).status).toBe(200);
+ expect(types(b.id).plot).toBeUndefined();
+});
+it('says plainly when there is nothing to work from',async()=>{
+ const b=await book();
+ expect((await b.run('plot')).error).toContain('no old chats');expect((await b.run('review')).error).toContain('not enough on the board');
+});

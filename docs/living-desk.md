@@ -51,6 +51,18 @@ REEFNOTE_BUILD_DIR=.svelte-kit/desk-build node scripts/smoke-desk.mjs
 
 Check it with `node scripts/smoke-night.mjs`. To test a build without touching the one the live app serves, set `REEFNOTE_BUILD_DIR=.svelte-kit/desk-build` for both `npx vite build` and the walkthrough. Do not run tests while a build is running.
 
+## The board
+
+`/n/<novel>/board` shows beats by chapter and lane. It reads and moves them through the lane services in `src/lib/server/lanes`, so the full lane view and the board always agree. The parts it shares with the night table are in `src/lib/server/desk/table.ts`.
+
+- **Suggest beats** lays slips in pencil. A new chapter exists only as a title until a beat in it is kept.
+- **Keep** makes the chapter, scene and lane a beat needs, then the beat. Beats with the same chapter and scene title share a scene. Undo takes back one press of Keep, and refuses when a kept beat was edited since. Anything else the writer has added to stays.
+- **Moving** a beat that is alone in its scene moves the scene. A beat that leaves others behind gets a scene of its own.
+- **Judge the structure** stores one review slip. It edits nothing, and a note disappears once its beat is rewritten.
+- **Pull the plot** reads up to 20 pieces of old chat with the light model, keeps only points whose quote is really there, and asks the strong model for one plot. Unused points are always listed. Keep adds a new plot card and overwrites nothing.
+
+Check it with `node scripts/smoke-board.mjs`.
+
 ## Overused gestures
 
 Before each beat after the first, `overused` counts gestures such as hands, eyes and breath in the scene so far, and the writer is told to use the worn ones rarely. This came from two scenes written by a real model, where “show it in her hands” turned up in nearly every paragraph.
