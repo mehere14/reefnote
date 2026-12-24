@@ -35,7 +35,18 @@ function listen(p,where){
 }
 const context=await browser.newContext({viewport:{width:1360,height:860}}),p=await context.newPage();listen(p,'computer');
 const button=(name,page=p)=>page.getByRole('button',{name,exact:true}).first();
-const fits=(page=p)=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+const fits=(page=p)=>page.evaluate(()=>[document.documentElement,document.querySelector('main')].every(e=>!e||e.scrollWidth<=e.clientWidth));
+/** Turn the wheel the way a person does, then see that the last thing on the page clears the bar at the bottom. */
+const reachesEnd=async(last,page=p)=>{
+ let scrolled=0;
+ for(const [width,height] of [[1360,860],[1680,937],[1024,600]]){
+  await page.setViewportSize({width,height});await page.waitForTimeout(700);await page.evaluate(()=>document.querySelector('main').scrollTo(0,0));
+  const tall=await page.evaluate(()=>{const m=document.querySelector('main');return m.scrollHeight-m.clientHeight});scrolled=Math.max(scrolled,tall);
+  await page.mouse.move(width/2,height/2);for(let i=0;i<30;i++)await page.mouse.wheel(0,400);await page.waitForTimeout(300);
+  const box=await last.boundingBox(),bar=await page.locator('form').last().boundingBox();assert(box&&box.y>=0&&box.y+box.height<=bar.y+1,'Cannot be reached at '+width+' by '+height);
+ }
+ assert(scrolled>100,'Nothing was long enough to scroll');await page.setViewportSize({width:1360,height:860});
+};
 const heading=(name,page=p)=>page.getByRole('heading',{name,exact:true}).first();
 const say=async(text,page=p)=>{await page.getByLabel('Talk about the plot').fill(text);await button('Send',page).click()};
 const step=async(name,fn)=>{try{await fn();console.log('PASS',name)}catch(e){await current.screenshot({path:shots+'/failure.png',fullPage:true}).catch(()=>{});console.log('FAIL',name,problems.slice(0,5));throw e}};
@@ -65,6 +76,7 @@ try{
   await button('Keep all 3 changes').click();await status('Kept, as one change.');assert.match(await prose(lamp),/forty-one/);assert.equal(await prose(slip),first.slip);assert.match((await api('cards/'+ines)).card.body,/41/);
   await button('Undo all of it').click();await status('Everything is as it was.');assert.equal(await prose(lamp),first.lamp);assert.match((await api('cards/'+ines)).card.body,/38/);
  });
+ await step('the last line can be scrolled to',async()=>reachesEnd(p.locator('.hit').last()));
  await step('nothing is kept when a scene changed meanwhile',async()=>{
   await put(slip,'Mine now.');await button('Keep all 3 changes').click();await p.getByRole('alert').waitFor();assert.match(await p.getByRole('alert').innerText(),/nothing was kept/);assert.equal(await prose(lamp),first.lamp);await status('This has changed since.');await put(slip,first.slip);
  });

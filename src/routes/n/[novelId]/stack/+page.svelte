@@ -58,7 +58,7 @@
 
 <svelte:head><title>Stack · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="cold" quiet={calm||$quietDesk}/>
-<main class:quiet={calm||$quietDesk}>
+<main class="desk-scroll" class:quiet={calm||$quietDesk}>
  <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="stack"/></header>
  <div class="jobs" role="group" aria-label="What to do across the book">{#each jobs as [key,name]}<button aria-pressed={job===key} on:click={()=>{job=key;if(key==='back'&&scene)see()}}>{name}</button>{/each}</div>
  {#if state&&!state.scenes.length}<p class="reply">There are no written scenes yet. The stack works on scenes you have kept.</p>{/if}
@@ -98,7 +98,7 @@
 </main>
 
 <style>
- main{position:relative;z-index:1;min-height:100dvh;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
+ main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
  header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .jobs{display:flex;gap:8px;flex-wrap:wrap}.jobs button{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}

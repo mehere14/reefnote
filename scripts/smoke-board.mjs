@@ -10,7 +10,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 let kind='beats',pace=150,broken=false,current,ids={};
 const beats=()=>[['Nine bells','Ines counts the bell from the lamp room, and it does not stop at eight.','ines','The count','One bell too many'],['The missing page','A leaf has been cut from her mother’s ledger, three January days gone.','ledger','The count','One bell too many'],
  ['Tam rows out','He takes the skiff over the drowned steeple after the last bell.','tam','What Sel knew','The slip'],['Sel stands on the rope','He will not give her the ferry until she hears why.','sel','What Sel knew','The slip'],
- ['The flat water','The sea goes smooth over the church, and her oars stop.','ines','Over the steeple','Under the perch'],['Ten','Tam says he heard ten.','tam','Over the steeple','Under the perch']]
+ ['The flat water','The sea goes smooth over the church, and her oars stop. '+'She waits for the next stroke and counts her own breath instead, and nothing under the boat moves at all. '.repeat(9),'ines','Over the steeple','Under the perch'],['Ten','Tam says he heard ten.','tam','Over the steeple','Under the perch']]
  .map(([title,what,lane,chapter,scene])=>({title,what,lane:ids[lane],chapter:null,chapter_title:chapter,scene}));
 const model=createServer(async(req,res)=>{
  let body='';for await(const part of req)body+=part;
@@ -43,7 +43,18 @@ function listen(p,where){
 }
 const context=await browser.newContext({viewport:{width:1360,height:860}}),p=await context.newPage();listen(p,'computer');
 const button=(name,page=p)=>page.getByRole('button',{name,exact:true}).first();
-const fits=(page=p)=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+const fits=(page=p)=>page.evaluate(()=>[document.documentElement,document.querySelector('main')].every(e=>!e||e.scrollWidth<=e.clientWidth));
+/** Turn the wheel the way a person does, then see that the last thing on the page clears the bar at the bottom. */
+const reachesEnd=async(last,page=p)=>{
+ let scrolled=0;
+ for(const [width,height] of [[1360,860],[1680,937],[1024,600]]){
+  await page.setViewportSize({width,height});await page.waitForTimeout(700);await page.evaluate(()=>document.querySelector('main').scrollTo(0,0));
+  const tall=await page.evaluate(()=>{const m=document.querySelector('main');return m.scrollHeight-m.clientHeight});scrolled=Math.max(scrolled,tall);
+  await page.mouse.move(width/2,height/2);for(let i=0;i<30;i++)await page.mouse.wheel(0,400);await page.waitForTimeout(300);
+  const box=await last.boundingBox(),bar=await page.locator('form').last().boundingBox();assert(box&&box.y>=0&&box.y+box.height<=bar.y+1,'Cannot be reached at '+width+' by '+height);
+ }
+ assert(scrolled>100,'Nothing was long enough to scroll');await page.setViewportSize({width:1360,height:860});
+};
 const heading=(name,page=p)=>page.getByRole('heading',{name,exact:true}).first();
 const say=async(text,page=p)=>{await page.getByLabel('Talk about the plot').fill(text);await button('Send',page).click()};
 const step=async(name,fn)=>{try{await fn();console.log('PASS',name)}catch(e){await current.screenshot({path:shots+'/failure.png',fullPage:true}).catch(()=>{});console.log('FAIL',name,problems.slice(0,5));throw e}};
@@ -61,6 +72,13 @@ try{
  await step('beats land in their lanes and chapters, in pencil',async()=>{
   await button('Suggest beats').click();await button('Stop').waitFor();await title('Ten').waitFor();
   assert.equal(await p.locator('.beat.pencil').count(),6);assert.equal((await state()).chapters.length,3);await p.waitForTimeout(700);await p.screenshot({path:shots+'/1-pencil.png'});
+ });
+ await step('a long beat can be scrolled to its buttons, on computers and a phone',async()=>{
+  await title('The flat water').click();const last=button('Move The flat water');await last.click();await reachesEnd(button('Move it here'));await p.waitForTimeout(300);await p.screenshot({path:shots+'/7-long.png'});
+  await last.click();await title('The flat water').click();
+  const phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');await m.goto(url);await title('The flat water',m).tap();
+  const cdp=await phone.newCDPSession(m);for(let i=0;i<8;i++)await cdp.send('Input.synthesizeScrollGesture',{x:180,y:400,yDistance:-500,speed:3000});
+  const box=await button('Move The flat water',m).boundingBox(),bar=await m.locator('form').last().boundingBox();assert(box.y+box.height<=bar.y+1,'Hidden behind the bar on a phone');assert(await fits(m),'Sideways scrolling on a phone');await phone.close();current=p;
  });
  await step('drag a beat to another lane',async()=>{
   const cells=p.locator('.cell');await title('The missing page').scrollIntoViewIfNeeded();

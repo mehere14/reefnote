@@ -97,6 +97,9 @@
 *,*::before,*::after{box-sizing:inherit}
 html,body{height:100%;margin:0}
 body{background:var(--page);color:var(--ink);font:14px/1.5 var(--ui);overflow:hidden;-webkit-font-smoothing:antialiased}
+/* The body never scrolls, so a desk page that can grow taller than the window scrolls itself. */
+.desk-scroll{height:100dvh;overflow:hidden auto}
+.desk-scroll>*{flex-shrink:0}
 button{font:inherit;cursor:pointer;color:inherit}
 button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
