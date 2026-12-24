@@ -5,6 +5,7 @@
  import {quietDesk} from '$lib/appearance';
  import {paragraphs,sentences,type FoundLine,type Swap} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
+ import DeskNav from '$lib/components/DeskNav.svelte';
 
  type Change={id:string;status:string;title:string;type:string;target:string;whole:boolean;before:string;after:string;swaps:Swap[];stale:boolean};
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;scenes:{id:string;title:string;chapter:string;words:number}[];
@@ -58,7 +59,7 @@
 <svelte:head><title>Stack · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="cold" quiet={calm||$quietDesk}/>
 <main class:quiet={calm||$quietDesk}>
- <header><b>{state?.novel.title||''}</b><nav aria-label="Stack"><a href="/n/{novel}/board">Board</a><a href="/n/{novel}/night">Night table</a><a href="/n/{novel}/desk">The page</a></nav></header>
+ <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="stack"/></header>
  <div class="jobs" role="group" aria-label="What to do across the book">{#each jobs as [key,name]}<button aria-pressed={job===key} on:click={()=>{job=key;if(key==='back'&&scene)see()}}>{name}</button>{/each}</div>
  {#if state&&!state.scenes.length}<p class="reply">There are no written scenes yet. The stack works on scenes you have kept.</p>{/if}
  {#if job==='voice'&&state?.scenes.length}<fieldset class="paper pick"><legend>Which scenes?</legend><button type="button" on:click={()=>chosen=chosen.length===state?.scenes.length?[]:state!.scenes.map(s=>s.id)}>{chosen.length===state.scenes.length?'Choose none':'Choose all'}</button>{#each state.scenes as s}<label><input type="checkbox" bind:group={chosen} value={s.id}/> <b>{s.title}</b> <small>{s.chapter}{s.chapter?', ':''}{many(s.words,'word')}</small></label>{/each}</fieldset>{/if}
@@ -99,7 +100,7 @@
 <style>
  main{position:relative;z-index:1;min-height:100dvh;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
  header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- nav,.jobs{display:flex;gap:8px;flex-wrap:wrap}nav a,.jobs button{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
+ .jobs{display:flex;gap:8px;flex-wrap:wrap}.jobs button{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .jobs{justify-content:center;margin:20px 0 26px}.jobs button[aria-pressed=true]{background:var(--paper);color:var(--ink);border-color:var(--paper)}
  .reply{text-align:center;max-width:44em;margin:10px auto 24px;font:19px/1.55 var(--serif)}
@@ -119,6 +120,6 @@
  form p{grid-column:1/-1;margin:0;color:var(--desk-dim);min-height:22px}form .problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}textarea::placeholder{color:var(--desk-dim);opacity:1}
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
- @media(max-width:760px){main{padding:0 12px}header b{display:none}nav{width:100%}nav a{flex:1;justify-content:center;padding:0 6px;font-size:14px}.jobs{margin:12px 0 18px}.jobs button{flex:1 0 45%;justify-content:center;padding:4px 8px;font-size:14px}.paper{padding:16px}.two{grid-template-columns:minmax(0,1fr);gap:16px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}}
+ @media(max-width:760px){main{padding:0 12px}header b{display:none}.jobs{margin:12px 0 18px}.jobs button{flex:1 0 45%;justify-content:center;padding:4px 8px;font-size:14px}.paper{padding:16px}.two{grid-template-columns:minmax(0,1fr);gap:16px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}}
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:up .5s cubic-bezier(.2,.8,.3,1) both}main:not(.quiet) .slide{animation-name:side}main:not(.quiet) .deck span:first-child{animation:flip 1.4s ease-in-out infinite}@keyframes up{from{opacity:0;transform:translateY(22px)}}@keyframes side{from{opacity:0;transform:translateX(-40px)}}@keyframes flip{60%,100%{transform:translateX(46%) rotate(9deg);opacity:0}}}
 </style>

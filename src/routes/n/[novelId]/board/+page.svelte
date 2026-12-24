@@ -5,6 +5,7 @@
  import {quietDesk} from '$lib/appearance';
  import type {BoardBeat,PulledPlot,Slip} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
+ import DeskNav from '$lib/components/DeskNav.svelte';
 
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;chapters:{id:string;title:string;number:number;pencil:boolean}[];
   lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
@@ -50,7 +51,7 @@
 <svelte:head><title>Board · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="calm" quiet={calm||$quietDesk}/>
 <main class:quiet={calm||$quietDesk}>
- <header><b>{state?.novel.title||''}</b><nav aria-label="Board"><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/night">Night table</a><a href="/n/{novel}/desk">The page</a><a href="/n/{novel}/stack">Stack</a><a href="/n/{novel}/lanes">Full lanes</a></nav></header>
+ <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="board"><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/lanes">Full lanes</a></DeskNav></header>
  <section class="ask" aria-label="What to do">
   <button disabled={!state?.ready||!!busy||working} on:click={()=>act({action:'beats'})}>Suggest beats</button>
   <button disabled={!state?.ready||!!busy||working||(state?.beats.length||0)<2} on:click={()=>act({action:'review'})}>Judge the structure</button>
@@ -96,7 +97,7 @@
 <style>
  main{position:relative;z-index:1;min-height:100dvh;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
  header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- nav{display:flex;gap:8px}nav>*,.ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
+ .ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .ask{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.ask a{border-color:var(--desk-gold);color:var(--desk-gold)}
  .reply{color:var(--desk-text);max-width:46em;margin:6px 0 18px;font:18px/1.55 var(--serif)}
@@ -123,7 +124,7 @@
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}textarea::placeholder{color:var(--desk-dim);opacity:1}
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
  @media(max-width:760px){
-  main{padding:0 12px}header b{display:none}nav{width:100%;flex-wrap:wrap}nav>*{flex:1 0 40%;justify-content:center}.ask{margin:12px 0}.ask>*{flex:1 0 45%;justify-content:center;text-align:center;font-size:14px;padding:6px 10px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}
+  main{padding:0 12px}header b{display:none}.ask{margin:12px 0}.ask>*{flex:1 0 45%;justify-content:center;text-align:center;font-size:14px;padding:6px 10px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}
   .scroll{margin:0 0 20px;padding:0;overflow:visible}.grid{display:flex;flex-direction:column;min-width:0}.chapter,.cell{order:var(--o)}.corner,.lane,.cell.empty{display:none}.phone-lane{display:block;margin:-8px 0 8px}.chapter{margin-top:12px}.two{grid-template-columns:minmax(0,1fr)}.two>div{order:-1}
  }
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:drop .5s cubic-bezier(.2,.8,.3,1) both}@keyframes drop{from{opacity:0;transform:translateY(-18px)}}}
