@@ -133,7 +133,7 @@ it('puts a beat in a scene that already exists, from pencil or after Keep, and l
  const b=await book(),old=(await json('POST',b.root+'/cards',{type:'scene',title:'The old scene',parentId:b.one.id})).body.card;
  await json('PUT','cards/'+old.id+'/prose',{text:'Mine.',baseRev:(await json('GET','cards/'+old.id+'/prose')).body.rev});
  let s=await b.run('beats');const [nine,tam]=s.beats;
- expect(s.scenes).toEqual([{id:old.id,title:'The old scene',chapter:b.one.id}]);
+ expect(s.scenes).toEqual([{id:old.id,title:'The old scene',chapter:b.one.id,inside:'The count'}]);expect(s.plots).toEqual([]);
  expect((await b.act({action:'move',id:nine.id,lane:b.ines.id,chapter:b.one.id,scene:old.id})).status).toBe(200);
  expect((await b.act({action:'move',id:tam.id,lane:b.tam.id,chapter:'new:The channel',scene:old.id})).status).toBe(409);
  const before=types(b.id);
@@ -165,4 +165,32 @@ it('never clears away a scene the writer has started, or one the board did not m
  await b.act({action:'move',id:beat.id,lane:b.ines.id,chapter:b.one.id,scene:mine.id});
  await b.act({action:'move',id:beat.id,lane:b.ines.id,chapter:b.one.id,scene:first});
  expect((await b.state()).scenes.map((x:any)=>x.id).sort()).toEqual([first,mine.id].sort());
+});
+
+it('lists scenes under their plots, and lets a beat join one that has no chapter yet',async()=>{
+ const plots=await import('../src/lib/server/subplots/service'),{byPlot}=await import('../src/lib/desk');
+ const b=await book(),plot=(title:string)=>{const p=plots.createSubplot(b.id,{title,premise:title+' happens.'});return plots.approve('subplot',p.id,p.rev) as any};
+ const bell=plot('The bell'),ferry=plot('The ferry'),rope=plots.addElement(bell.id,{title:'The rope room'}) as any,crossing=plots.addElement(ferry.id,{title:'The crossing'}) as any;
+ const loose=(await json('POST',b.root+'/cards',{type:'scene',title:'Breakfast',parentId:b.one.id})).body.card;
+ let s=await b.run('beats');
+ const shown=()=>byPlot(s.scenes as {id:string;title:string}[],s.plots).map(g=>[g.title,g.scenes.map(x=>x.title+(x.also.length?' + '+x.also.join():''))]);
+ expect(shown()).toEqual([['The bell',['The rope room']],['The ferry',['The crossing']],['Not in a plot yet',['Breakfast']]]);
+ // The beat waits in pencil where the scene is, and Keep makes no chapter for it.
+ const nine=s.beats.find((x:any)=>x.title==='Nine bells'),chapters=types(b.id).chapter;
+ expect((await b.act({action:'move',id:nine.id,lane:b.ines.id,chapter:'',scene:crossing.scene_id})).status).toBe(200);s=await b.state();
+ expect(s.beats.find((x:any)=>x.id===nine.id)).toMatchObject({chapter:'',scene:{id:crossing.scene_id,title:'The crossing'}});
+ expect((await b.act({action:'keep',ids:[nine.id]})).status).toBe(200);s=await b.state();
+ let kept=s.beats.find((x:any)=>x.title==='Nine bells');expect(kept).toMatchObject({pencil:false,chapter:'',lane:b.ines.id,scene:{id:crossing.scene_id}});expect(types(b.id).chapter).toBe(chapters);
+ // A kept beat crosses to a scene in another plot, and to one with a chapter and back.
+ for(const [scene,chapter] of [[rope.scene_id,''],[loose.id,b.one.id],[crossing.scene_id,'']]){
+  expect((await b.act({action:'move',id:kept.id,lane:b.ines.id,chapter,scene})).status).toBe(200);s=await b.state();
+  kept=s.beats.find((x:any)=>x.id===kept.id);expect(kept).toMatchObject({chapter,scene:{id:scene}});
+ }
+ expect(s.scenes.map((x:any)=>x.title).sort()).toEqual(['Breakfast','The crossing','The rope room']);
+ expect((await b.act({action:'move',id:kept.id,lane:b.ines.id,chapter:''})).status).toBe(400);
+ // A scene with no plot of its own takes the plot of its beats, and is listed once when they disagree.
+ const point=(id:string,text:string)=>(plots.addTP(id,{text}) as any).id,add=async(title:string)=>(await json('POST',b.root+'/cards',{type:'beat',title,parentId:loose.id})).body.card.id;
+ for(const [id,text] of [[bell.id,'It rings.'],[ferry.id,'It sinks.']])db.prepare('INSERT INTO turning_point_beats VALUES(?,?)').run(point(id,text),await add(text));
+ s=await b.state();expect(shown()).toEqual([['The bell',['The rope room','Breakfast + The ferry']],['The ferry',['The crossing']]]);
+ expect((await json('GET',b.root+'/scene-plots')).body).toEqual(s.plots);
 });

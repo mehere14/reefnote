@@ -120,6 +120,20 @@ try{
  await step('close the page while it works, and find it waiting',async()=>{
   pace=700;await button('Judge the structure').click();await button('Stop').waitFor();await p.goto('about:blank');await wait(1800);await p.goto(url);await p.getByRole('heading',{name:'The structure'}).waitFor();pace=60;
  });
+ await step('scenes are listed under their plots, and a beat can join one in another plot',async()=>{
+  const plot=async(name,scenes)=>{let q=await api('novels/'+novel+'/subplots','POST',{title:name,premise:name+' matters.'});await api('subplots/'+q.id+'/approve','POST',{baseRev:q.rev});for(const t of scenes)await api('subplots/'+q.id+'/elements','POST',{title:t})};
+  await plot('The bell',['The rope room','The last stroke']);await plot('The ferry',['The crossing']);
+  const was=(await state()).beats.find(b=>b.title==='Ten');await p.reload();await title('Ten').click();await button('Move Ten').click();
+  const pick=p.getByLabel('Scene',{exact:false}).last(),groups=await pick.locator('optgroup').evaluateAll(all=>all.map(g=>[g.label,...[...g.children].map(o=>o.textContent.trim())]));
+  assert.deepEqual(groups.slice(0,2),[['The bell','The rope room','The last stroke'],['The ferry','The crossing']]);assert.equal(groups.at(-1)[0],'Not in a plot yet');
+  await p.waitForTimeout(300);{const b=await button('Move it here').boundingBox();assert(b.y+b.height<=(await p.locator('form').last().boundingBox()).y,'The pickers opened out of sight')}await pick.selectOption({label:'The crossing'});await p.getByText('This scene is not in a chapter yet').waitFor();await p.screenshot({path:shots+'/8-plots.png'});await button('Move it here').click();await p.getByText('Moved.').waitFor();
+  const now=(await state()).beats.find(b=>b.title==='Ten');assert.equal(now.scene.title,'The crossing');assert.equal(now.chapter,'');
+  await button('Move Ten').click();await p.getByLabel('Scene',{exact:false}).last().selectOption((await state()).scenes.find(x=>x.chapter===was.chapter).id);await button('Move it here').click();await p.waitForTimeout(600);
+  assert.equal((await state()).beats.find(b=>b.title==='Ten').chapter,was.chapter);await p.reload();
+  for(const at of ['desk','stack','theatre']){await p.goto(`${base}/n/${novel}/${at}`);if(at==='stack')await button('Bring back lines').click().catch(()=>{});
+   if(at!=='stack')await p.locator('select optgroup[label="The ferry"]').first().waitFor({state:'attached'})}
+  await p.goto(url);await title('Ten').waitFor();
+ });
  await step('write the next one opens the page on that scene',async()=>{
   await p.getByRole('link',{name:/^Write the next one: One bell too many/}).click();await p.waitForURL(/desk\?scene=/);await p.getByRole('heading',{name:'One bell too many'}).first().waitFor();await p.waitForLoadState('networkidle');await p.screenshot({path:shots+'/4-next.png'});
  });

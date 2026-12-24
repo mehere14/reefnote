@@ -3,12 +3,13 @@
  import {page} from '$app/stores';
  import {api} from '$lib/api';
  import {quietDesk} from '$lib/appearance';
- import type {BoardBeat,PulledPlot,Slip} from '$lib/desk';
+ import type {BoardBeat,PlotScenes,PulledPlot,Slip} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
+ import SceneOptions from '$lib/components/SceneOptions.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
 
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;chapters:{id:string;title:string;number:number;pencil:boolean}[];
-  lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];scenes:{id:string;title:string;chapter:string}[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
+  lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];plots:PlotScenes[];scenes:{id:string;title:string;chapter:string;inside:string}[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
  const novel=$page.params.novelId!,path='/novels/'+novel;
  let state:State|undefined,said='',busy='',problem='',status='',open='',moving='',lane='',chapter='',scene='',dragging='',over='',lit:number[]=[],calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined;
  $: pencil=state?.beats.filter(b=>b.pencil)||[];
@@ -40,6 +41,11 @@
  function startMove(b:BoardBeat){moving=moving===b.id?'':b.id;lane=b.lane||'';chapter=b.chapter;scene=b.scene?.id||(b.pencil?'':'own')}
  // A scene belongs to its chapter, so choosing another chapter lets go of it.
  const leave=(b:BoardBeat)=>{scene=chapter===b.chapter?b.scene?.id||(b.pencil?'':'own'):b.pencil&&!b.scene?.id?'':'own'};
+ /** And choosing a scene from anywhere in the book takes the beat to that scene's chapter. */
+ const follow=()=>{const to=state?.scenes.find(s=>s.id===scene);if(to)chapter=to.chapter};
+ /** The pickers can open below the window, behind the bar. */
+ const reveal=(node:HTMLElement)=>node.scrollIntoView({block:'nearest'});
+ $: picked=state?.scenes.find(s=>s.id===scene);
  const moveTo=(b:BoardBeat)=>{moving='';void act({action:'move',id:b.id,lane:lane||null,chapter,...(scene?{scene}:{})},'Moved.')};
  const newChat=()=>run('Writing a page of notes from this chat…',async()=>{const r=await api(path+'/desk','POST',{action:'new-chat',scene:'board'});status=r.notes?'New chat. It starts from a page of notes, and the board stays as it is.':r.problem||'This chat is already fresh.'});
  const day=(at:number)=>new Date(at).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
@@ -78,7 +84,7 @@
       {#if open===b.id}<p>{b.body}</p>{#if b.scene}<p class="small">Scene: {b.scene.title}{b.written?', written':''}</p>{/if}
        {#if b.note}<p class="why"><b>{b.note.verdict==='weak'?'Why it is weak':'Why it works'}</b> {b.note.why}{#if b.note.fix}<br/><b>Try</b> {b.note.fix}{/if}</p>{/if}
        <div class="row">{#if b.pencil}<button class="yes" disabled={!!busy||working} aria-label="Keep {b.title}" on:click={()=>keep([b.id])}>Keep</button><button disabled={!!busy} aria-label="Set aside {b.title}" on:click={()=>act({action:'drop',id:b.id},'Set aside. It is at the bottom if you want it back.')}>Set aside</button>{:else if b.scene?.id}<a href="/n/{novel}/desk?scene={b.scene.id}">{b.written?'Open the scene':'Write it'}</a>{/if}<button aria-expanded={moving===b.id} aria-label="Move {b.title}" on:click={()=>startMove(b)}>Move</button></div>
-       {#if moving===b.id}<div class="move"><label>Lane <select bind:value={lane}>{#if b.pencil||!b.lane}<option value="">No lane yet</option>{/if}{#each state.candidates as x}<option value={x.id}>{x.title}</option>{/each}</select></label><label>Chapter <select bind:value={chapter} on:change={()=>leave(b)}>{#each state.chapters.filter(x=>b.pencil||!x.pencil) as x}<option value={x.id}>{x.title}</option>{/each}</select></label><label>Scene <select bind:value={scene}>{#if b.pencil&&!b.scene?.id}<option value="">New: {b.scene?.title||b.title}</option>{/if}{#if !b.pencil||b.scene?.id||b.scene&&b.scene.title!==b.title}<option value="own">A scene of its own</option>{/if}{#each state.scenes.filter(x=>x.chapter===chapter) as x}<option value={x.id}>{x.title}</option>{/each}</select></label><button class="yes" disabled={!!busy||!chapter||!b.pencil&&!lane} on:click={()=>moveTo(b)}>Move it here</button></div>{/if}{/if}
+       {#if moving===b.id}<div class="move" use:reveal><label>Lane <select bind:value={lane}>{#if b.pencil||!b.lane}<option value="">No lane yet</option>{/if}{#each state.candidates as x}<option value={x.id}>{x.title}</option>{/each}</select></label><label>Chapter <select bind:value={chapter} on:change={()=>leave(b)}>{#if !chapter}<option value="">Not in a chapter yet</option>{/if}{#each state.chapters.filter(x=>b.pencil||!x.pencil) as x}<option value={x.id}>{x.title}</option>{/each}</select></label><label>Scene <select bind:value={scene} on:change={follow}>{#if b.pencil&&!b.scene?.id}<option value="">New: {b.scene?.title||b.title}</option>{/if}{#if !b.pencil||b.scene?.id||b.scene&&b.scene.title!==b.title}<option value="own">A scene of its own</option>{/if}<SceneOptions scenes={state.scenes} plots={state.plots} name={s=>s.title+(s.inside?' · '+s.inside:'')}/></select></label>{#if picked&&!picked.chapter}<p class="small">This scene is not in a chapter yet, so the beat will wait with it.</p>{/if}<button class="yes" disabled={!!busy||!chapter&&!picked||!b.pencil&&!lane} on:click={()=>moveTo(b)}>Move it here</button></div>{/if}{/if}
      </article>{/each}
     </div>{/each}{/each}
   </div></div>{/if}
@@ -98,6 +104,7 @@
 </main>
 
 <style>
+ .move{scroll-margin-bottom:150px}
  main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
  header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}

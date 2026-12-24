@@ -180,3 +180,12 @@ export function bringBack(earlier:string,now:string,chosen:number[]){
  });
  return text;
 }
+
+export type PlotScenes={title:string;scenes:{id:string;also:string[]}[]};
+/** Scenes under their plots, in plot order. Those without one come last. With no plots at all there is one untitled group. */
+export function byPlot<T extends {id:string}>(scenes:T[],plots:PlotScenes[]):{title:string;scenes:(T&{also:string[]})[]}[]{
+ const left=new Map(scenes.map(s=>[s.id,s]));
+ const groups=plots.map(p=>({title:p.title,scenes:p.scenes.flatMap(({id,also})=>{const s=left.get(id);left.delete(id);return s?[{...s,also}]:[]})})).filter(g=>g.scenes.length);
+ const rest=[...left.values()].map(s=>({...s,also:[] as string[]}));
+ return rest.length?[...groups,{title:groups.length?'Not in a plot yet':'',scenes:rest}]:groups;
+}

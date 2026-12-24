@@ -8,6 +8,7 @@ import {activeChat} from '../ai/chats';
 import {getPrompt} from '../ai/prompts';
 import {draftOutput} from '../ai/providers';
 import {getConfig} from '../ai/settings';
+import {scenePlots} from './plots';
 import {applyEdits} from './steer';
 import {tableAt,type Kit} from './table';
 
@@ -200,7 +201,7 @@ export function stackState(novel:string,look:{scene?:string|null;version?:string
  const versions=scene?(db.prepare('SELECT id,note,created_at at FROM versions WHERE card_id=? ORDER BY created_at DESC,id DESC LIMIT 60').all(scene.id) as {id:string;note:string;at:number}[]).flatMap(v=>{const text=String(versionSnapshot(v.id).prose||''),same=!text.trim()||text===scene.text||text===previous;previous=text;return same?[]:[{...v,lost:lostLines(text,scene.text).length}]}):[];
  const old=scene&&look.version?earlier(novel,scene.id,look.version):'';
  return {novel:{id:info.id,title:info.title},ready:!!getConfig(),working,error,reply:!laid&&message?.role==='assistant'?message.text:'',
-  scenes:pile.map(s=>({id:s.id,title:s.title,chapter:s.chapter,words:s.text.split(/\s+/).filter(Boolean).length})),
+  plots:scenePlots(novel),scenes:pile.map(s=>({id:s.id,title:s.title,chapter:s.chapter,words:s.text.split(/\s+/).filter(Boolean).length})),
   head:head?{id:head.id,kind:head.kind,title:head.title,body:head.body,batch:head.batch!,found:head.found||[],decision:!!head.decision,left:head.queue?.length||0}:null,set,
   scene:scene?{id:scene.id,title:scene.title,text:scene.text}:null,versions,earlier:old?{id:look.version!,text:old,lost:lostLines(old,scene!.text)}:null};
 }

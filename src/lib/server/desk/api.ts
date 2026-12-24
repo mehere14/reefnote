@@ -1,3 +1,4 @@
+import {scenePlots} from './plots';
 import {z} from 'zod';
 import {ulid} from 'ulid';
 import db from '../db';
@@ -226,7 +227,7 @@ export function deskState(novel:string,wanted:string|null){
   WHERE s.novel_id=? AND s.type='scene' ORDER BY c.position IS NULL,c.position,c.id,s.position,s.id`).all(novel) as any[];
  const recent=db.prepare("SELECT scope FROM turns WHERE novel_id=? AND flow='desk_draft' ORDER BY created_at DESC,rowid DESC LIMIT 1").get(novel) as any;
  const at=[wanted,recent?.scope,scenes.find(s=>!s.words)?.id,scenes[0]?.id].find(s=>s&&scenes.some(x=>x.id===s));
- const base={novel:{id:book.id,title:book.title},scenes:scenes.map(s=>({...s,pencil:!!s.pencil})),ready:!!getConfig()};
+ const base={novel:{id:book.id,title:book.title},plots:scenePlots(novel),scenes:scenes.map(s=>({...s,pencil:!!s.pencil})),ready:!!getConfig()};
  if(!at)return {...base,scene:null};
  const card=getCard(at),prose=db.prepare('SELECT text,rev,word_count FROM scene_prose WHERE scene_id=?').get(at) as any;
  const beats=db.prepare("SELECT id,title,body FROM cards WHERE parent_id=? AND type='beat' ORDER BY position,id").all(at);
