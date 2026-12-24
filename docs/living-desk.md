@@ -55,6 +55,7 @@ Check it with `node scripts/smoke-night.mjs`. To test a build without touching t
 
 `/n/<novel>/board` shows beats by chapter and lane. It reads and moves them through the lane services in `src/lib/server/lanes`, so the full lane view and the board always agree. The parts it shares with the night table are in `src/lib/server/desk/table.ts`.
 
+- **A description the writer types** becomes the beat's text word for word. Their message goes to the model in numbered pieces, it answers with the first and last number, and code copies those pieces out of the message. The model still chooses the title (unless they gave one), lane, chapter and scene.
 - **Suggest beats** lays slips in pencil. A new chapter exists only as a title until a beat in it is kept.
 - **Keep** makes the chapter, scene and lane a beat needs, then the beat. Beats with the same chapter and scene title share a scene. Undo takes back one press of Keep, and refuses when a kept beat was edited since. Anything else the writer has added to stays.
 - **Moving** a beat that is alone in its scene moves the scene. A beat that leaves others behind gets a scene of its own.

@@ -194,3 +194,21 @@ it('lists scenes under their plots, and lets a beat join one that has no chapter
  s=await b.state();expect(shown()).toEqual([['The bell',['The rope room','Breakfast + The ferry']],['The ferry',['The crossing']]]);
  expect((await json('GET',b.root+'/scene-plots')).body).toEqual(s.plots);
 });
+
+it('puts a description the writer typed into the beat word for word, through Keep',async()=>{
+ const b=await book(),about='Ines climbs to the lamp room; the glass is two degrees too warm, and nobody below has noticed.\n\n“It rang,” she says. '+'The stairs count themselves, slowly. '.repeat(190).trim();
+ const said='Call this The warm glass, put it with Ines. The description is the following: '+about;
+ let words:unknown;const reply=(title:string)=>(content:string)=>{
+  const typed=[...content.slice(content.indexOf('in numbered pieces:')).matchAll(/^(\d+)\. (.*)$/gm)],first=typed.findIndex(m=>m[2].startsWith('Ines climbs'))+1;
+  return {beats:[{title,what:'Ines finds the lamp warm.',words:words===undefined?[first,typed.length]:words,lane:b.ines.id,chapter:b.one.id,scene:'The lamp room'}]};
+ };
+ answers['Decide what they want']=()=>({kind:'beats'});answers['Break the plot into beats']=reply('The warm glass');
+ const ask=async(text=said)=>{expect((await b.act({action:'ask',text})).status).toBe(200);return b.settled()};
+ let s=await ask();expect(s.beats).toHaveLength(1);expect(s.beats[0]).toMatchObject({title:'The warm glass',body:about,lane:b.ines.id,chapter:b.one.id});
+ // Sent twice, it is there once. Another description under the same title is not lost.
+ s=await ask();expect(s.beats).toHaveLength(1);
+ s=await ask('Call this The warm glass: Ines climbs down again.');expect(s.beats.map((x:any)=>x.body)).toEqual([about,'Ines climbs down again.']);
+ await b.act({action:'keep',ids:[s.beats[0].id]});s=await b.state();expect(s.beats.find((x:any)=>!x.pencil).body).toBe(about);
+ // Numbers that point at nothing fall back to what the model wrote.
+ for(const [i,bad] of [null,[0,3],[4,2],[1,999],'all'].entries()){words=bad;answers['Break the plot into beats']=reply('Try '+i);s=await ask('Suggest one more.');expect(s.beats.find((x:any)=>x.title==='Try '+i).body).toBe('Ines finds the lamp warm.')}
+});

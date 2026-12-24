@@ -19,6 +19,7 @@ const model=createServer(async(req,res)=>{
  const answer=v=>res.end('data: '+JSON.stringify({choices:[{delta:{content:typeof v==='string'?v:JSON.stringify(v)}}]})+'\n\ndata: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
  if(system.includes('thinking out loud. Decide'))return answer({kind:'ideas'});if(system.includes('exactly three short ideas'))return answer({ideas:[{title:'An idea',idea:'Something.'}]});
  if(system.includes('looking at the board'))return answer({kind});
+ if(system.includes('Break the plot into beats')&&prompt.includes('Call this The cold rail'))return answer({beats:[{title:'The cold rail',what:'Shortened.',words:[2,prompt.trim().match(/(\d+)\. .*$/)[1]],lane:ids.ines,chapter_title:'The count',scene:'The rail'}]});
  if(system.includes('Break the plot into beats'))return answer(broken?'Sure!':{beats:beats()});
  if(system.includes('Judge the structure')){const find=t=>JSON.parse(prompt.slice(prompt.lastIndexOf('The board:')+11)).beats.find(b=>b.title===t).id;
   return answer({summary:'The bell and the page work together. The ending arrives before Tam has a reason to be out there.',notes:[{beat:find('Nine bells'),verdict:'strong',why:'One extra stroke starts everything.',fix:''},{beat:find('Tam rows out'),verdict:'weak',why:'We never learn why he goes.',fix:'Let him see the cut page first.'}]})}
@@ -133,6 +134,12 @@ try{
   for(const at of ['desk','stack','theatre']){await p.goto(`${base}/n/${novel}/${at}`);if(at==='stack')await button('Bring back lines').click().catch(()=>{});
    if(at!=='stack')await p.locator('select optgroup[label="The ferry"]').first().waitFor({state:'attached'})}
   await p.goto(url);await title('Ten').waitFor();
+ });
+ await step('a description typed on the board is kept word for word',async()=>{
+  const mine='Ines puts her palm on the rail, and it is two degrees colder than the air. Nobody else would feel it.\n\nShe does not tell Tam.',before=(await state()).beats.length;
+  await p.getByLabel('Talk about the plot').fill('Call this The cold rail: '+mine);await button('Send').click();await title('The cold rail').waitFor();
+  const now=(await state()).beats;assert.equal(now.length,before+1);assert.equal(now.find(b=>b.title==='The cold rail').body,mine);
+  await title('The cold rail').click();assert.equal(await p.locator('.beat p').first().innerText(),mine);await p.screenshot({path:shots+'/9-words.png'});await p.locator('.beat').getByText('Set aside').click();await title('The cold rail').waitFor({state:'detached'});
  });
  await step('write the next one opens the page on that scene',async()=>{
   await p.getByRole('link',{name:/^Write the next one: One bell too many/}).click();await p.waitForURL(/desk\?scene=/);await p.getByRole('heading',{name:'One bell too many'}).first().waitFor();await p.waitForLoadState('networkidle');await p.screenshot({path:shots+'/4-next.png'});

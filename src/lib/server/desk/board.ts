@@ -32,9 +32,10 @@ const routePrompt=`A novelist is looking at the board of their plot. Decide what
 const beatsPrompt=`
 Break the plot into beats for the board. Build it from what the cards say and what the novelist has been thinking about. Never put a different story in their place. A beat is one thing that changes. Follow what the novelist asked, fill the gaps that matter most, and keep what is already on the board. Never repeat a beat.
 Put each beat in a lane, which is a card it mostly belongs to, and in a chapter. Use an existing chapter's id where it fits, or null with a new chapter title. Beats that happen together share a chapter and the same scene title.
-Return only JSON, in story order: {"beats":[{"title":"two to seven words","what":"one to three plain sentences","lane":"card id from the lanes list, or null","chapter":"existing chapter id, or null","chapter_title":"title","scene":"scene title"}]}. At most twelve beats.`;
+When the novelist describes what happens in their own words, that description is the beat. Do not rewrite it, split one moment into several beats, or add beats they did not ask for. Give the first and last numbers of the pieces it runs across as "words", and those pieces are copied into the beat exactly. Take in the whole description, from its first piece to its last, and leave out their instructions to you, such as what to call it or where to put it. Use a title they give. When they only ask for beats and describe nothing themselves, "words" is null.
+Return only JSON, in story order: {"beats":[{"title":"two to seven words","what":"one to three plain sentences","words":[first,last] or null,"lane":"card id from the lanes list, or null","chapter":"existing chapter id, or null","chapter_title":"title","scene":"scene title"}]}. At most twelve beats.`;
 const text=(max:number)=>z.string().trim().min(1).max(max);
-const beatsReply=z.object({beats:z.array(z.object({title:text(160),what:text(2000),lane:z.string().nullish(),chapter:z.string().nullish(),chapter_title:z.string().max(200).default(''),scene:z.string().max(200).default('')})).min(1).max(30)});
+const beatsReply=z.object({beats:z.array(z.object({title:text(160),what:text(2000),words:z.array(z.coerce.number().int()).length(2).nullish().catch(null),lane:z.string().nullish(),chapter:z.string().nullish(),chapter_title:z.string().max(200).default(''),scene:z.string().max(200).default('')})).min(1).max(30)});
 const reviewPrompt=`
 Judge the structure of this plot as a hard but fair editor. Look for beats with no consequence, causes that come late, lanes that go quiet, two beats doing one job, and an ending the middle does not earn.
 Return only JSON: {"summary":"two or three plain sentences","notes":[{"beat":"id","verdict":"weak|strong","why":"one or two plain sentences about this story","fix":"one concrete change, or an empty string when strong"}]}. Mark only the beats that stand out. You are not changing anything.`;
@@ -65,16 +66,27 @@ const boardText=(novel:string,g=grid(novel))=>JSON.stringify({chapters:g.chapter
  beats:onBoard(novel).map(b=>({id:b.id,title:b.title,what:b.body.slice(0,900),lane:b.lane,chapter:b.chapter,scene:b.scene?.title}))});
 const book=(kit:Kit,said:string)=>assemble(kit.novel,'outline','brainstorm',said,kit.c,1,true,false,[],undefined,board).text+everyCard(kit.novel)+openIdeas(kit.novel);
 
+/** The writer's message in small pieces. The model answers with numbers, so it can choose their words but never change them. */
+const pieces=(said:string)=>[...said.matchAll(/\S[\s\S]*?(?:[.!?…:;,]+["”’')\]*_]*(?=\s|$)|(?=\s*\n)|$)/g)].map(m=>({from:m.index,to:m.index+m[0].length,text:m[0]}));
 async function suggest(kit:Kit,said:string){
  kit.status('Working out the beats');
- const g=grid(kit.novel),{beats}=await strong(kit,beatsReply,getPrompt('preamble')+beatsPrompt,book(kit,said||'Break the plot into beats.')+'\n\nThe board:\n'+boardText(kit.novel,g));
+ const typed=pieces(said),g=grid(kit.novel),{beats}=await strong(kit,beatsReply,getPrompt('preamble')+beatsPrompt,book(kit,said||'Break the plot into beats.')+'\n\nThe board:\n'+boardText(kit.novel,g)+(typed.length?'\n\nWhat the novelist just typed, in numbered pieces:\n'+typed.map((t,i)=>(i+1)+'. '+t.text).join('\n'):''));
  const lanes=new Set(g.candidates.map((c:any)=>c.id)),chapters=new Map(g.chapters.map(c=>[c.id,c.title])),byTitle=new Map(g.chapters.map(c=>[c.title.trim().toLowerCase(),c.id]));
- const seen=new Set(onBoard(kit.novel).map(b=>b.title.toLowerCase()));
- const list=beats.filter(b=>!seen.has(b.title.toLowerCase())&&seen.add(b.title.toLowerCase())).slice(0,12);
+ const there=onBoard(kit.novel),seen=new Set(there.map(b=>b.title.toLowerCase())),bodies=new Set(there.map(b=>b.body));
+ const used:number[][]=[];
+ const list=beats.map(b=>{
+  const [first,last]=b.words||[0,0],fits=first>=1&&last>=first&&last<=typed.length&&!used.some(([a,z])=>first<=z&&last>=a);
+  if(fits)used.push([first,last]);
+  return {...b,own:fits?said.slice(typed[first-1].from,typed[last-1].to):''};
+ }).filter(b=>{
+  // The writer's own words are never dropped for sharing a title with another beat, only for being there already.
+  const again=b.own?bodies.has(b.own):seen.has(b.title.toLowerCase());
+  seen.add(b.title.toLowerCase());return !again;
+ }).slice(0,12);
  if(!list.length)return say(kit.novel,'assistant','Everything it thought of is already on the board. Tell it which part feels thin.');
  lay(kit,list.map(b=>{
   const chapter=b.chapter&&chapters.has(b.chapter)?b.chapter:byTitle.get(b.chapter_title.trim().toLowerCase())||null;
-  return {kind:'beat' as const,title:b.title,body:b.what,lane:b.lane&&lanes.has(b.lane)?b.lane:null,chapter,chapterTitle:chapter?undefined:b.chapter_title.trim()||'Untitled chapter',scene:b.scene.trim()||b.title};
+  return {kind:'beat' as const,title:b.title,body:b.own||b.what,lane:b.lane&&lanes.has(b.lane)?b.lane:null,chapter,chapterTitle:chapter?undefined:b.chapter_title.trim()||'Untitled chapter',scene:b.scene.trim()||b.title};
  }));
  say(kit.novel,'assistant','Beats: '+list.map(b=>b.title).join(', '));
 }
