@@ -6,6 +6,7 @@
  import {quietDesk} from '$lib/appearance';
  import type {DeskChange,Slip} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
+ import DeskNav from '$lib/components/DeskNav.svelte';
  import WebFact from '$lib/components/WebFact.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
@@ -61,8 +62,7 @@
 <svelte:head><title>Night table · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="night" quiet={calm||$quietDesk}/>
 <main class:quiet={calm||$quietDesk}>
- <header><b>{state?.novel.title||''}</b><nav aria-label="Night table">
-  <button disabled={!state||!!busy||!!state.working} on:click={newChat}>New chat</button><a href="/n/{novel}/desk">The page</a><a href="/n/{novel}/chapters">All cards</a></nav></header>
+ <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="night"><button disabled={!state||!!busy||!!state.working} on:click={newChat}>New chat</button></DeskNav></header>
  <section class="table" aria-label="The table" aria-busy={!!state?.working}>
   <h1>{heading}</h1>
   {#if state?.reply&&!state.working}<p class="reply">{state.reply}</p>{/if}
@@ -114,7 +114,6 @@
 <style>
  main{position:relative;z-index:1;min-height:100dvh;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 20px}
  header{display:flex;align-items:center;gap:14px;padding:10px 0;max-width:1240px;width:100%;margin:auto}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- nav{display:flex;gap:8px}nav>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .table{flex:1;max-width:1100px;width:100%;margin:0 auto;padding:clamp(24px,6vh,70px) 0 40px}
  h1{font:italic 500 clamp(26px,3.4vw,42px)/1.25 var(--serif);text-align:center;text-wrap:balance;max-width:22em;margin:0 auto 34px;overflow-wrap:anywhere;color:var(--desk-text)}
@@ -135,6 +134,6 @@
  form p{grid-column:1/-1;margin:0;color:var(--desk-dim);min-height:22px}form .problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}textarea::placeholder{color:var(--desk-dim);opacity:1}
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
- @media(max-width:600px){main{padding:0 12px}header b{display:none}nav{width:100%}nav>*{flex:1;justify-content:center;padding:0 6px;font-size:14px}form{margin:0 -12px;padding-left:12px;padding-right:12px}h1{margin-bottom:22px}}
+ @media(max-width:600px){main{padding:0 12px}header b{display:none}form{margin:0 -12px;padding-left:12px;padding-right:12px}h1{margin-bottom:22px}}
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:land .55s cubic-bezier(.2,.8,.3,1) both}@keyframes land{from{opacity:0;transform:translateY(26px) rotate(-1.5deg)}}}
 </style>

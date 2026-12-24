@@ -7,6 +7,7 @@
  import {renderProse} from '$lib/markdown';
  import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Fork,type Mood,type Strike,type Tie} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
+ import DeskNav from '$lib/components/DeskNav.svelte';
  import DeskReader from '$lib/components/DeskReader.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
@@ -265,12 +266,7 @@
   {#if state?.scenes.length}<label><span class="sr">Scene</span><select value={scene?.id} disabled={!!busy} on:change={e=>open(e.currentTarget.value)}>
    {#each state.scenes as s}<option value={s.id}>{s.chapter?s.chapter+' · ':''}{s.title}{s.pencil?' (in pencil)':s.words?'':' (not written)'}</option>{/each}
   </select></label>{/if}
-  <nav aria-label="Desk">
-   {#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}
-   <button disabled={!state} on:click={()=>reading=true}>Read the book</button>
-   <a href="/n/{novel}/night">Night table</a>
-   <a href={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>All cards</a>
-  </nav>
+  <DeskNav {novel} at="desk" cards={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>{#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}<button disabled={!state} on:click={()=>reading=true}>Read the book</button></DeskNav>
  </header>
 
  <aside class="edge" bind:this={sideL} on:scroll={place} aria-label="What it read">
@@ -372,10 +368,9 @@
  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
  header{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:10px 0}
  header b{font:italic 500 18px var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
- header label{flex:1;min-width:0}header nav{display:flex;gap:8px}
- header select,header nav>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
+ header label{flex:1;min-width:0}
+ header select{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
  header select{max-width:100%;font-weight:500}header option{color:var(--ink);background:var(--paper)}
- header nav>*:hover:not(:disabled){border-color:var(--desk-gold)}
  .desk :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .edge{display:flex;flex-direction:column;gap:12px;overflow:auto;padding:22px 6px 20px;scrollbar-width:thin;scrollbar-color:var(--desk-line) transparent}
  .edge h2{font:500 15px var(--ui);margin:0;color:var(--desk-dim)}
@@ -432,7 +427,7 @@
  .open-card::backdrop{background:var(--scrim)}
  @media(max-width:999px){
   .desk{display:flex;flex-direction:column;height:auto;min-height:100dvh;padding:0 10px}
-  header{flex-wrap:wrap;gap:8px;padding:8px 0}header b{display:none}header label{flex-basis:100%}header select{width:100%}header nav{width:100%;flex-wrap:wrap}header nav>*{flex:1 0 40%;justify-content:center;padding:0 8px;font-size:14px}
+  header{flex-wrap:wrap;gap:8px;padding:8px 0}header b{display:none}header label{flex-basis:100%}header select{width:100%}
   .edge{padding:4px 2px 10px;overflow:visible}.edge:not(:has(.slip)){display:none}
   .edge:not(.right){flex-direction:row;overflow-x:auto;scrollbar-width:none;align-items:flex-start}.edge:not(.right) h2{display:none}
   .edge:not(.right) .slip{width:170px;padding:9px 12px}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px}.edge:not(.right) .slip span,.edge:not(.right) .slip .link{display:none}.more{flex:none}

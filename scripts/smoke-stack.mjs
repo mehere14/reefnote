@@ -95,6 +95,16 @@ try{
   const phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');await m.goto(url);await status('except on the slip',m);await m.waitForTimeout(600);assert(await fits(m),'Sideways scrolling on a phone');await m.screenshot({path:shots+'/6-phone.png'});
   await button('Bring back lines',m).tap();await m.getByLabel('Scene',{exact:false}).selectOption(lamp);await m.getByLabel('Earlier version',{exact:false}).selectOption({index:1});await m.getByRole('heading',{name:'Then'}).waitFor();assert(await fits(m),'Sideways scrolling with versions');await phone.close();current=p;
  });
+ await step('every place reaches every other, on a computer and a phone',async()=>{
+  const places={desk:'The page',board:'Board',night:'Night table',stack:'Stack'},phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');
+  for(const page of [p,m])for(const from of Object.keys(places)){
+   await page.goto(`${base}/n/${novel}/${from}`,{waitUntil:'networkidle'});const nav=page.getByRole('navigation',{name:'Places'});
+   assert.equal(await nav.locator('[aria-current=page]').innerText(),places[from]);assert(await fits(page),'Sideways scrolling at '+from);
+   for(const [to,name] of Object.entries(places))if(to!==from)assert.equal(await nav.getByRole('link',{name,exact:true}).getAttribute('href'),`/n/${novel}/${to}`);
+   assert(await nav.getByRole('link',{name:'All cards'}).isVisible());await page.screenshot({path:shots+`/nav-${from}-${page===m?'phone':'computer'}.png`});
+  }
+  await p.goto(`${base}/n/${novel}/desk`,{waitUntil:'networkidle'});await p.getByRole('link',{name:'Board',exact:true}).click();await p.waitForURL(/\/board$/);await phone.close();
+ });
  assert(await fits(),'Sideways scrolling');
  // One refused Keep was asked for on purpose, and the browser logs it.
  assert.deepEqual(problems.filter(x=>!/status of 409/.test(x)),[],'Browser console');assert.deepEqual(serverErrors.filter(x=>!/Desk \(stack\):/.test(x)),[],'Server log');
