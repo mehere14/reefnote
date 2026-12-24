@@ -16,7 +16,7 @@ export const board='board';
 const {jobs,slipRows,slip,lay,mark,change,say,begin,strong,light,progress}=tableAt(board);
 const id=z.string().min(1).max(200);
 const action=z.discriminatedUnion('action',[
- z.object({action:z.literal('ask'),text:z.string().trim().min(1).max(8000)}),
+ z.object({action:z.literal('ask'),text:z.string().trim().min(1).max(20000,'That is too long to read in one go. Send it in parts of up to 20,000 characters.')}),
  z.object({action:z.enum(['beats','review','plot','stop'])}),
  z.object({action:z.literal('move'),id,lane:id.nullable(),chapter:z.string().max(400),scene:id.optional()}),
  z.object({action:z.literal('keep'),ids:z.array(id).min(1).max(100)}),
@@ -31,11 +31,11 @@ const routePrompt=`A novelist is looking at the board of their plot. Decide what
 "review" when they ask what is weak, whether it works, or for a judgement. "plot" when they ask to gather the plot from earlier chats. "beats" for everything else, and when unsure.`;
 const beatsPrompt=`
 Break the plot into beats for the board. Build it from what the cards say and what the novelist has been thinking about. Never put a different story in their place. A beat is one thing that changes. Follow what the novelist asked, fill the gaps that matter most, and keep what is already on the board. Never repeat a beat.
-Put each beat in a lane, which is a card it mostly belongs to, and in a chapter. Use an existing chapter's id where it fits, or null with a new chapter title. Beats that happen together share a chapter and the same scene title.
-When the novelist describes what happens in their own words, that description is the beat. Do not rewrite it, split one moment into several beats, or add beats they did not ask for. Give the first and last numbers of the pieces it runs across as "words", and those pieces are copied into the beat exactly. Take in the whole description, from its first piece to its last, and leave out their instructions to you, such as what to call it or where to put it. Use a title they give. When they only ask for beats and describe nothing themselves, "words" is null.
-Return only JSON, in story order: {"beats":[{"title":"two to seven words","what":"one to three plain sentences","words":[first,last] or null,"lane":"card id from the lanes list, or null","chapter":"existing chapter id, or null","chapter_title":"title","scene":"scene title"}]}. At most twelve beats.`;
+Put each beat in a lane, which is a card it mostly belongs to, and in a chapter. Use an existing chapter's id where it fits, or null with a new chapter title. Two new chapters never share a title. Beats that happen together share a chapter and the same scene title.
+When the novelist describes what happens in their own words, that description is the beat. Do not rewrite it, split one moment into several beats, or add beats they did not ask for. When they describe several beats, return every one of them as its own beat. Never merge two or leave one out, however many there are. Spread them over the chapters the way they ask, and where they do not say, put each where the story needs it. They may call a chapter by its number. Give the first and last numbers of the pieces it runs across as "words", and those pieces are copied into the beat exactly. Take in the whole description, from its first piece to its last, and leave out their instructions to you, such as what to call it or where to put it. No piece belongs to two beats, and "what" can then be a few words. Use a title they give. When they only ask for beats and describe nothing themselves, "words" is null.
+Return only JSON, in story order: {"beats":[{"title":"two to seven words","what":"one to three plain sentences","words":[first,last] or null,"lane":"card id from the lanes list, or null","chapter":"existing chapter id, or null","chapter_title":"title","scene":"scene title"}]}. At most twelve beats of your own.`;
 const text=(max:number)=>z.string().trim().min(1).max(max);
-const beatsReply=z.object({beats:z.array(z.object({title:text(160),what:text(2000),words:z.array(z.coerce.number().int()).length(2).nullish().catch(null),lane:z.string().nullish(),chapter:z.string().nullish(),chapter_title:z.string().max(200).default(''),scene:z.string().max(200).default('')})).min(1).max(30)});
+const beatsReply=z.object({beats:z.array(z.object({title:text(160),what:text(2000),words:z.array(z.coerce.number().int()).length(2).nullish().catch(null),lane:z.string().nullish(),chapter:z.string().nullish(),chapter_title:z.string().max(200).default(''),scene:z.string().max(200).default('')})).min(1).max(100)});
 const reviewPrompt=`
 Judge the structure of this plot as a hard but fair editor. Look for beats with no consequence, causes that come late, lanes that go quiet, two beats doing one job, and an ending the middle does not earn.
 Return only JSON: {"summary":"two or three plain sentences","notes":[{"beat":"id","verdict":"weak|strong","why":"one or two plain sentences about this story","fix":"one concrete change, or an empty string when strong"}]}. Mark only the beats that stand out. You are not changing anything.`;
@@ -62,33 +62,44 @@ const pencil=(novel:string):BoardBeat[]=>slipRows(novel,"status='slip'").filter(
  return {id:s.id,title:s.title,body:s.body,lane:s.lane||null,chapter:joins?joins.chapter:chapterKey(s),scene:joins?{id:joins.id,title:joins.title}:s.scene?{id:'',title:s.scene}:null,pencil:true,written:false};
 });
 const onBoard=(novel:string)=>[...kept(novel),...pencil(novel)];
-const boardText=(novel:string,g=grid(novel))=>JSON.stringify({chapters:g.chapters.map(c=>({id:c.id,title:c.title})),lanes:g.candidates.map((c:any)=>({id:c.id,type:c.type,title:c.title})).slice(0,300),
+const boardText=(novel:string,g=grid(novel))=>JSON.stringify({chapters:g.chapters.map(c=>({id:c.id,number:c.number,title:c.title})),lanes:g.candidates.map((c:any)=>({id:c.id,type:c.type,title:c.title})).slice(0,300),
  beats:onBoard(novel).map(b=>({id:b.id,title:b.title,what:b.body.slice(0,900),lane:b.lane,chapter:b.chapter,scene:b.scene?.title}))});
 const book=(kit:Kit,said:string)=>assemble(kit.novel,'outline','brainstorm',said,kit.c,1,true,false,[],undefined,board).text+everyCard(kit.novel)+openIdeas(kit.novel);
 
 /** The writer's message in small pieces. The model answers with numbers, so it can choose their words but never change them. */
 const pieces=(said:string)=>[...said.matchAll(/\S[\s\S]*?(?:[.!?…:;,]+["”’')\]*_]*(?=\s|$)|(?=\s*\n)|$)/g)].map(m=>({from:m.index,to:m.index+m[0].length,text:m[0]}));
+const notInBeat='\n\nNot put in any beat: ';
+/** What the writer typed that no beat took, so nothing of theirs goes missing quietly. Short bits such as titles are not worth a mention, but the end of a sentence that a beat began always is. */
+function leftOut(said:string,typed:{from:number;to:number;text:string}[],used:Set<number>){
+ const runs:string[]=[];
+ for(let i=1;i<=typed.length;i++)if(!used.has(i)){const from=i;while(i<typed.length&&!used.has(i+1))i++;const run=said.slice(typed[from-1].from,typed[i-1].to).replace(/\s*\n\s*(?:\d+[.)]|[-*•])$/,'');if(run.split(/\s+/).length>=8||from>1&&/[,;]$/.test(typed[from-2].text))runs.push(run)}
+ return runs.length?notInBeat+runs.map(r=>'“'+r+'”').join(' '):'';
+}
 async function suggest(kit:Kit,said:string){
  kit.status('Working out the beats');
  const typed=pieces(said),g=grid(kit.novel),{beats}=await strong(kit,beatsReply,getPrompt('preamble')+beatsPrompt,book(kit,said||'Break the plot into beats.')+'\n\nThe board:\n'+boardText(kit.novel,g)+(typed.length?'\n\nWhat the novelist just typed, in numbered pieces:\n'+typed.map((t,i)=>(i+1)+'. '+t.text).join('\n'):''));
  const lanes=new Set(g.candidates.map((c:any)=>c.id)),chapters=new Map(g.chapters.map(c=>[c.id,c.title])),byTitle=new Map(g.chapters.map(c=>[c.title.trim().toLowerCase(),c.id]));
  const there=onBoard(kit.novel),seen=new Set(there.map(b=>b.title.toLowerCase())),bodies=new Set(there.map(b=>b.body));
- const used:number[][]=[];
+ const used=new Set<number>();let own=0,ideas=0;
  const list=beats.map(b=>{
-  const [first,last]=b.words||[0,0],fits=first>=1&&last>=first&&last<=typed.length&&!used.some(([a,z])=>first<=z&&last>=a);
-  if(fits)used.push([first,last]);
-  return {...b,own:fits?said.slice(typed[first-1].from,typed[last-1].to):''};
+  let [first,last]=b.words||[1,0];
+  if(first<1||last>typed.length)[first,last]=[1,0];
+  // A piece goes to the first beat that claims it.
+  while(first<=last&&used.has(first))first++;while(last>=first&&used.has(last))last--;
+  for(let i=first;i<=last;i++)if(used.has(i))last=i-1;
+  for(let i=first;i<=last;i++)used.add(i);
+  return {...b,own:first<=last?said.slice(typed[first-1].from,typed[last-1].to).replace(/^[-*•]\s+/,''):''};
  }).filter(b=>{
   // The writer's own words are never dropped for sharing a title with another beat, only for being there already.
   const again=b.own?bodies.has(b.own):seen.has(b.title.toLowerCase());
-  seen.add(b.title.toLowerCase());return !again;
- }).slice(0,12);
+  seen.add(b.title.toLowerCase());return !again&&(b.own?++own>0:++ideas<=12);
+ });
  if(!list.length)return say(kit.novel,'assistant','Everything it thought of is already on the board. Tell it which part feels thin.');
  lay(kit,list.map(b=>{
   const chapter=b.chapter&&chapters.has(b.chapter)?b.chapter:byTitle.get(b.chapter_title.trim().toLowerCase())||null;
-  return {kind:'beat' as const,title:b.title,body:b.own||b.what,lane:b.lane&&lanes.has(b.lane)?b.lane:null,chapter,chapterTitle:chapter?undefined:b.chapter_title.trim()||'Untitled chapter',scene:b.scene.trim()||b.title};
+  return {kind:'beat' as const,title:b.title,body:b.own||b.what,lane:b.lane&&lanes.has(b.lane)?b.lane:null,chapter,chapterTitle:chapter?undefined:b.chapter_title.trim()||b.scene.trim()||b.title,scene:b.scene.trim()||b.title};
  }));
- say(kit.novel,'assistant','Beats: '+list.map(b=>b.title).join(', '));
+ say(kit.novel,'assistant','Beats: '+list.map(b=>b.title).join(', ')+(own?leftOut(said,typed,used):''));
 }
 const wording=(b:{title:string;body:string})=>b.title+'\n'+b.body;
 async function review(kit:Kit){
@@ -264,7 +275,7 @@ export function boardState(novel:string){
  const next=beats.find(b=>!b.pencil&&b.scene&&!b.written);
  const p=plot&&JSON.parse(plot.payload);
  return {novel:{id:info.id,title:info.title},ready:!!getConfig(),working,error,
-  reply:!laid&&messages[0]?.role==='assistant'&&!messages[0].text.startsWith('Notes from our last chat')?messages[0].text:'',
+  reply:messages[0]?.role!=='assistant'||messages[0].text.startsWith('Notes from our last chat')?'':!laid?messages[0].text:pencilled.length&&messages[0].text.includes(notInBeat)?messages[0].text.slice(messages[0].text.indexOf(notInBeat)).trim():'',
   chapters:[...g.chapters.map(c=>({id:c.id,title:c.title,number:c.number,pencil:false})),...[...new Set(pencilled.map(b=>b.chapter).filter(c=>c.startsWith(fresh)))].map((c,i)=>({id:c,title:c.slice(fresh.length),number:g.chapters.length+i+1,pencil:true}))],
   lanes:used.flatMap(c=>titles.has(c)?[{id:c,title:(titles.get(c) as any).title}]:[]),candidates:g.candidates,beats,review:review?{id:review.id,body:review.body,changed:still<judged.length||all.length>judged.length&&!!latest?.judged}:null,
   plots:scenePlots(novel),scenes:db.prepare("SELECT s.id,s.title,coalesce(c.id,'') chapter,coalesce(c.title,'') inside FROM cards s LEFT JOIN cards c ON c.id=s.parent_id AND c.type='chapter' WHERE s.novel_id=? AND s.type='scene' ORDER BY c.position IS NULL,c.position,c.id,s.position,s.id").all(novel) as {id:string;title:string;chapter:string;inside:string}[],

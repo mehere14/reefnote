@@ -11,7 +11,7 @@
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;chapters:{id:string;title:string;number:number;pencil:boolean}[];
   lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];plots:PlotScenes[];scenes:{id:string;title:string;chapter:string;inside:string}[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
  const novel=$page.params.novelId!,path='/novels/'+novel;
- let state:State|undefined,said='',busy='',problem='',status='',open='',moving='',lane='',chapter='',scene='',dragging='',over='',lit:number[]=[],calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined;
+ let state:State|undefined,said='',sent='',busy='',problem='',status='',open='',moving='',lane='',chapter='',scene='',dragging='',over='',lit:number[]=[],calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined;
  $: pencil=state?.beats.filter(b=>b.pencil)||[];
  $: loose=state?.beats.some(b=>!b.chapter)||false;
  $: columns=[...(state?.chapters||[]),...(loose?[{id:'',title:'Not in a chapter yet',number:0,pencil:false}]:[])];
@@ -25,7 +25,7 @@
   const was=state?.working;state=data;
   clearTimeout(timer);
   if(data.working)timer=setTimeout(()=>void load().catch(()=>{status='Lost the connection. It is still working, and this page will catch up';timer=setTimeout(retry,2500)}),900);
-  else if(was){status=data.error?'':'Done.';if(data.error)problem=data.error}
+  else if(was){status=data.error?'':'Done.';if(data.error){problem=data.error;said||=sent}sent=''}
  }
  const retry=()=>void load().catch(()=>{if(!dead)timer=setTimeout(retry,2500)});
  async function run(words:string,fn:()=>Promise<unknown>){
@@ -35,7 +35,7 @@
  }
  const act=(body:object,done='')=>run('One moment…',async()=>{await api(path+'/board','POST',body);status=done});
  const settle=(action:string,id:string,done:string)=>run('Saving…',async()=>{await api(path+'/desk','POST',{action,id});status=done});
- async function send(){const text=said.trim();if(text&&!working)await run('One moment…',async()=>{await api(path+'/board','POST',{action:'ask',text});said=''})}
+ async function send(){const text=said.trim();if(text&&!working)await run('One moment…',async()=>{await api(path+'/board','POST',{action:'ask',text});sent=text;said=''})}
  const keep=(ids:string[])=>act({action:'keep',ids},ids.length===1?'Kept. It has its chapter and scene.':'Kept. Each beat has its chapter and scene.');
  const place=(id:string,l:string,c:string)=>{moving='';over='';dragging='';const b=state?.beats.find(x=>x.id===id);if(!b||(b.lane||'')===l&&b.chapter===c)return;void act({action:'move',id,lane:l||null,chapter:c},'Moved.')};
  function startMove(b:BoardBeat){moving=moving===b.id?'':b.id;lane=b.lane||'';chapter=b.chapter;scene=b.scene?.id||(b.pencil?'':'own')}
@@ -110,7 +110,7 @@
  .ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .ask{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.ask a{border-color:var(--desk-gold);color:var(--desk-gold)}
- .reply{color:var(--desk-text);max-width:46em;margin:6px 0 18px;font:18px/1.55 var(--serif)}
+ .reply{white-space:pre-line;color:var(--desk-text);max-width:46em;margin:6px 0 18px;font:18px/1.55 var(--serif)}
  .paper{background:var(--paper);color:var(--ink);border-radius:var(--radius);padding:20px 24px;margin:0 0 20px;box-shadow:var(--shadow-lg)}.paper h2{font:600 22px/1.3 var(--serif);margin:0 0 6px}.paper p{font:17px/1.55 var(--serif);margin:0 0 8px}.review{max-width:760px}
  .small,.paper .small,.beat .small,small{font:14px/1.45 var(--ui);color:var(--dim)}
  .keepbar{display:flex;align-items:center;gap:14px;margin-bottom:12px}
