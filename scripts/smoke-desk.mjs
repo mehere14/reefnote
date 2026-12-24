@@ -284,8 +284,28 @@ try{
   await m.goto(desk);await button('Keep this scene',m).waitFor();
   assert(await fits(m),'Sideways scrolling on a phone');
   await m.screenshot({path:shots+'/7-phone.png'});
+  // Real touches: a script can move a page that a finger cannot.
+  const cdp=await phone.newCDPSession(m),swipe=async y=>{await cdp.send('Input.synthesizeScrollGesture',{x:190,y:y<0?500:250,yDistance:y,speed:1600,gestureSourceType:'touch'});await m.waitForTimeout(400)};
+  const seen=()=>m.evaluate(()=>['main > header','main > form'].map(s=>{const b=document.querySelector(s).getBoundingClientRect();return b.bottom>1&&b.top<innerHeight-1&&getComputedStyle(document.querySelector(s)).opacity!=='0'}));
+  const room=await m.evaluate(()=>(document.querySelector('main > form').getBoundingClientRect().top-document.querySelector('main > header').getBoundingClientRect().bottom)/innerHeight);
+  assert(room>.7,'The bars leave only '+room+' of a phone screen');
+  await swipe(-300);assert(await m.evaluate(()=>scrollY)>200,'A finger cannot scroll the page');assert.deepEqual(await seen(),[false,false],'The bars stay while reading');
+  await m.screenshot({path:shots+'/7b-phone-reading.png'});
+  await swipe(120);assert.deepEqual(await seen(),[true,true],'The bars do not come back');
+  for(let i=0;i<14;i++)await swipe(-700);assert.deepEqual(await seen(),[true,true],'No message box at the end');
+  const verdict=await button('Keep this scene',m).boundingBox(),bar=await m.locator('main > form').boundingBox();assert(verdict.y+verdict.height<=bar.y+1,'Hidden behind the message box');
+  await button('Menu',m).tap();await button('Read the book',m).waitFor();assert(await fits(m),'Sideways scrolling with the menu');await m.screenshot({path:shots+'/7c-phone-menu.png'});await button('Menu',m).tap();
+  // An iPhone lays its keyboard over the page and only the visual viewport shrinks, so the box has to be lifted above it.
+  const kb=await phone.newPage();listen(kb,'phone with keyboard');
+  await kb.addInitScript(()=>{const view=new EventTarget();Object.assign(view,{height:innerHeight,offsetTop:0,scale:1});Object.defineProperty(window,'visualViewport',{value:view});window.keyboard=(h,top=0)=>{view.height=document.documentElement.clientHeight-h;view.offsetTop=top;view.dispatchEvent(new Event('resize'))}});
+  await kb.goto(desk);await button('Keep this scene',kb).waitFor();const box=kb.getByLabel('Talk to the Co-writer'),foot=()=>kb.evaluate(()=>{const v=visualViewport,b=document.querySelector('main > form').getBoundingClientRect();return Math.round(v.offsetTop+v.height-b.bottom)});
+  await box.tap();await kb.evaluate(()=>keyboard(300));assert.equal(await foot(),0,'The keyboard covers the message box');
+  await kb.evaluate(()=>keyboard(300,120));assert.equal(await foot(),0,'The message box is lost when the page pans');
+  await kb.evaluate(()=>{keyboard(0);document.activeElement.blur()});assert.equal(await foot(),0,'The message box stays in the air');await kb.close();
   pace=4;await m.getByLabel('Talk to the Co-writer').fill('Once more, slower.');await button('Write it fresh',m).tap();
   await m.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>900);
+  const drift=await m.evaluate(async()=>{let worst=0;for(let i=0;i<60;i++){await new Promise(requestAnimationFrame);const h=document.querySelector('main > header').getBoundingClientRect(),f=document.querySelector('main > form').getBoundingClientRect();worst=Math.max(worst,Math.abs(h.top),Math.abs(f.bottom-innerHeight))}return worst});
+  assert(drift<2,'The bars move by '+drift+' while it writes');
   await m.screenshot({path:shots+'/8-phone-writing.png'});
   assert(await fits(m),'Sideways scrolling while writing');
   await done(m);await button('Keep this scene',m).tap();

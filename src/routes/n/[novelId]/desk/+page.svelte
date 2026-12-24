@@ -3,6 +3,7 @@
  import {goto,replaceState} from '$app/navigation';
  import {page} from '$app/stores';
  import {api} from '$lib/api';
+ import {deskBars,phone} from '$lib/desk-bars';
  import {quietDesk} from '$lib/appearance';
  import {renderProse} from '$lib/markdown';
  import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Fork,type Mood,type PlotScenes,type Strike,type Tie} from '$lib/desk';
@@ -99,8 +100,8 @@
   if(!state?.scene){status='';return}
   if(!state.ready)status='Add an AI provider in Settings to write here.';
   else if(partial||state.draft?.status==='drafting')status=draft?.paused?'Paused. Carry on picks up from the last sentence.':'The finished part is safe. Try again picks up from the last whole beat.';
-  else if(pencil||state.draft&&['pending','stale'].includes(state.draft.status))status='This scene is in pencil. Nothing in your book has changed yet.';
-  else if(state.scene.prose.trim())status='This is your saved scene. Ask for a new version and it will stay until you keep the new one.';
+  else if(pencil||state.draft&&['pending','stale'].includes(state.draft.status))status='In pencil. Your book has not changed yet.';
+  else if(state.scene.prose.trim())status='Saved scene. A new one waits until you keep it.';
   else status='Say how you want this scene, or just press Write.';
  }
  async function run(label:string,fn:()=>Promise<unknown>){
@@ -242,8 +243,8 @@
  const label=(type:string)=>({style:'Voice',object:'Object',setting:'Place'} as Record<string,string>)[type]||type[0].toUpperCase()+type.slice(1);
 
  onMount(()=>{
-  const width=matchMedia('(min-width:1000px)'),motion=matchMedia('(prefers-reduced-motion:reduce)');
-  const fit=()=>{wide=width.matches;calm=motion.matches;place()};
+  const width=matchMedia(phone),motion=matchMedia('(prefers-reduced-motion:reduce)');
+  const fit=()=>{wide=!width.matches;calm=motion.matches;place()};
   fit();width.addEventListener('change',fit);motion.addEventListener('change',fit);
   const query=$page.url.searchParams;
   void run('Opening the desk…',async()=>{
@@ -261,7 +262,7 @@
 <svelte:window on:resize={place} on:scroll={scrolled}/>
 
 <DeskRoom mood={room} {quiet}/>
-<main class="desk" class:quiet bind:this={desk}>
+<main class="desk desk-page" class:quiet bind:this={desk} use:deskBars>
  <header>
   <b>{state?.novel.title||''}</b>
   {#if state?.scenes.length}<label><span class="sr">Scene</span><select value={scene?.id} disabled={!!busy} on:change={e=>open(e.currentTarget.value)}>
@@ -351,7 +352,7 @@
  <form class="talk" on:submit|preventDefault={()=>send()}>
   <p class="status" role="status">{busy||status}</p>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-  <textarea rows="1" aria-label="Talk to the Co-writer" placeholder={asking?'Or answer in your own words':writing?'Add a note. It is used from the next beat':written?'What should change?':'Say how you want this scene, or just press Write'} bind:value={said} disabled={!scene||editing!==null} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
+  <textarea rows="1" aria-label="Talk to the Co-writer" placeholder={asking?'Or answer in your own words':writing?wide?'Add a note. It is used from the next beat':'Add a note':written?'What should change?':wide?'Say how you want this scene, or just press Write':'How should it go?'} bind:value={said} disabled={!scene||editing!==null} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
   <div class="acts">{#if writing}<button type="button" disabled={!!busy} on:click={halt}>Pause</button>{#if said.trim()}<button class="go" disabled={!!busy}>{asking?'Answer':'Add note'}</button>{/if}
   {:else}{#if written&&said.trim()}<button type="button" disabled={!!busy||!state?.ready||editing!==null} on:click={()=>send(true)}>Write it fresh</button>{/if}<button class="go" disabled={!scene||!!busy||!state?.ready||editing!==null}>{written?said.trim()?'Change it':'Write it again':'Write'}</button>{/if}</div>
  </form>
@@ -427,15 +428,15 @@
  .open-card h2{font:600 27px/1.2 var(--serif);margin:0}.open-card small{color:var(--dim);font:14px var(--ui)}.open-card .btn{min-height:44px}
  .open-card::backdrop{background:var(--scrim)}
  @media(max-width:999px){
-  .desk{display:flex;flex-direction:column;height:auto;min-height:100dvh;padding:0 10px}
-  header{flex-wrap:wrap;gap:8px;padding:8px 0}header b{display:none}header label{flex-basis:100%}header select{width:100%}
+  .desk{display:flex;flex-direction:column;height:auto;padding:0 var(--gutter);--gutter:10px}
+  header{gap:8px;padding:6px 0}header b{display:none}header select{width:100%}
   .edge{padding:4px 2px 10px;overflow:visible}.edge:not(:has(.slip)){display:none}
   .edge:not(.right){flex-direction:row;overflow-x:auto;scrollbar-width:none;align-items:flex-start}.edge:not(.right) h2{display:none}
-  .edge:not(.right) .slip{width:170px;padding:9px 12px}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px}.edge:not(.right) .slip span,.edge:not(.right) .slip .link{display:none}.more{flex:none}
+  .edge:not(.right){gap:8px;padding-top:8px}.edge:not(.right) .slip{max-width:200px;padding:0 14px}.edge:not(.right) .face{min-height:44px}.edge:not(.right) .slip small{display:none}.edge:not(.right) .slip b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px}.edge:not(.right) .slip span,.edge:not(.right) .slip .link{display:none}.more{flex:none}
   .edge.right{padding:18px 2px 24px}
   .sheet{overflow:visible;flex:1 0 auto;border-radius:6px;padding-bottom:30px}
-  .talk{position:sticky;bottom:0;padding:8px 0 max(10px,env(safe-area-inset-bottom))}.prose p{font-size:18px}.threads{display:none}
-  .talk{grid-template-columns:minmax(0,1fr)}.acts>*{flex:1}.dots{position:static;display:block;margin:-14px 0 4px auto}
+  .talk{position:sticky;bottom:0;padding:6px 0 max(8px,env(safe-area-inset-bottom))}.prose p{font-size:18px}.threads{display:none}
+  .talk .status{font-size:14px;min-height:20px}.talk button{padding:0 18px}.talk:has(.acts>:nth-child(2)){grid-template-columns:minmax(0,1fr)}.acts>*{flex:1}.dots{position:static;display:block;margin:-18px 0 -6px auto}
  }
  @media(prefers-reduced-motion:no-preference){
   .desk:not(.quiet) .in{animation:in .6s cubic-bezier(.2,.8,.3,1) both}@keyframes in{from{opacity:0;transform:translateY(30px) rotate(2deg)}}

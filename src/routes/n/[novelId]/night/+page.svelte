@@ -3,6 +3,7 @@
  import {goto} from '$app/navigation';
  import {page} from '$app/stores';
  import {api} from '$lib/api';
+ import {deskBars} from '$lib/desk-bars';
  import {quietDesk} from '$lib/appearance';
  import type {DeskChange,Slip} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
@@ -61,7 +62,7 @@
 
 <svelte:head><title>Night table · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="night" quiet={calm||$quietDesk}/>
-<main class="desk-scroll" class:quiet={calm||$quietDesk}>
+<main class="desk-page desk-scroll" class:quiet={calm||$quietDesk} use:deskBars>
  <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="night"><button disabled={!state||!!busy||!!state.working} on:click={newChat}>New chat</button></DeskNav></header>
  <section class="table" aria-label="The table" aria-busy={!!state?.working}>
   <h1>{heading}</h1>
@@ -134,6 +135,6 @@
  form p{grid-column:1/-1;margin:0;color:var(--desk-dim);min-height:22px}form .problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}textarea::placeholder{color:var(--desk-dim);opacity:1}
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
- @media(max-width:600px){main{padding:0 12px}header b{display:none}form{margin:0 -12px;padding-left:12px;padding-right:12px}h1{margin-bottom:22px}}
+ @media(max-width:600px){main{padding:0 12px}form{margin:0 -12px;padding-left:12px;padding-right:12px}h1{margin-bottom:22px}}
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:land .55s cubic-bezier(.2,.8,.3,1) both}@keyframes land{from{opacity:0;transform:translateY(26px) rotate(-1.5deg)}}}
 </style>
