@@ -100,6 +100,8 @@ body{background:var(--page);color:var(--ink);font:14px/1.5 var(--ui);overflow:hi
 /* The body never scrolls, so a desk page that can grow taller than the window scrolls itself. */
 .desk-scroll{height:100dvh;overflow:hidden auto}
 .desk-scroll>*{flex-shrink:0}
+/* Safari keeps its own menu buttons too short to tap, so the desk draws them, arrow included. */
+.desk-page select{appearance:none;padding:0 40px 0 16px!important;text-overflow:ellipsis;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(-45deg,transparent 50%,currentColor 50%)!important;background-size:6px 6px!important;background-position:right 23px top 53%,right 17px top 53%!important;background-repeat:no-repeat!important}
 /* On a phone the whole page scrolls instead, so the browser's own bars shrink, and the desk's bars slide away while reading (desk-bars.ts). */
 @media(max-width:999px){
  html:has(.desk-page){background:var(--desk-bar)}
