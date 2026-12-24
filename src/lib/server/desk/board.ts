@@ -9,6 +9,7 @@ import {getPrompt} from '../ai/prompts';
 import {getConfig} from '../ai/settings';
 import {chapterColumns} from '../lanes/chapters';
 import {createBeat,createLane,deleteLane,grid,groupScene,moveScene,placeBeat} from '../lanes/service';
+import {scenePlots} from './plots';
 import {everyCard,openIdeas,tableAt,type Kit} from './table';
 
 export const board='board';
@@ -55,7 +56,10 @@ function kept(novel:string,g=grid(novel)):BoardBeat[]{
   return {id:b.id,title:b.title,body:b.body,lane:p?laneCard.get(p.lane_id)||null:null,chapter:(p&&p.slot!==null?column.get(p.slot):undefined)||scene?.parent_id||'',scene:scene?{id:scene.id,title:scene.title}:null,pencil:false,written:!!scene&&prose.has(scene.id),at:scene?.position??0};
  }).sort((a,b)=>(order.get(a.chapter)??999)-(order.get(b.chapter)??999)||a.at-b.at).map(({at,...b})=>b);
 }
-const pencil=(novel:string):BoardBeat[]=>slipRows(novel,"status='slip'").filter(s=>s.kind==='beat').map(s=>({id:s.id,title:s.title,body:s.body,lane:s.lane||null,chapter:chapterKey(s),scene:s.scene?{id:s.sceneId||'',title:s.scene}:null,pencil:true,written:false}));
+const pencil=(novel:string):BoardBeat[]=>slipRows(novel,"status='slip'").filter(s=>s.kind==='beat').map(s=>{
+ const joins=s.sceneId?inBook(novel,s.sceneId):undefined;
+ return {id:s.id,title:s.title,body:s.body,lane:s.lane||null,chapter:joins?joins.chapter:chapterKey(s),scene:joins?{id:joins.id,title:joins.title}:s.scene?{id:'',title:s.scene}:null,pencil:true,written:false};
+});
 const onBoard=(novel:string)=>[...kept(novel),...pencil(novel)];
 const boardText=(novel:string,g=grid(novel))=>JSON.stringify({chapters:g.chapters.map(c=>({id:c.id,title:c.title})),lanes:g.candidates.map((c:any)=>({id:c.id,type:c.type,title:c.title})).slice(0,300),
  beats:onBoard(novel).map(b=>({id:b.id,title:b.title,what:b.body.slice(0,900),lane:b.lane,chapter:b.chapter,scene:b.scene?.title}))});
@@ -124,8 +128,8 @@ async function pull(kit:Kit){
  say(kit.novel,'assistant','The plot is on the board, from '+points.length+' points in your old chats.');
 }
 
-/** A scene of this book that sits in a chapter. */
-const inChapter=(novel:string,scene:string)=>db.prepare("SELECT s.id,s.title,s.parent_id FROM cards s JOIN cards c ON c.id=s.parent_id AND c.type='chapter' WHERE s.id=? AND s.novel_id=? AND s.type='scene'").get(scene,novel) as {id:string;title:string;parent_id:string}|undefined;
+/** A scene of this book and its chapter, which is empty for one still waiting in its plot. */
+const inBook=(novel:string,scene:string)=>db.prepare("SELECT s.id,s.title,coalesce(c.id,'') chapter FROM cards s LEFT JOIN cards c ON c.id=s.parent_id AND c.type='chapter' WHERE s.id=? AND s.novel_id=? AND s.type='scene'").get(scene,novel) as {id:string;title:string;chapter:string}|undefined;
 /** Clear away a scene the board made, once its last beat has gone, unless the writer has done anything in it. */
 function tidy(novel:string,scene:string){
  const made=slipRows(novel,"status='kept'").some(s=>s.made?.scene===scene),card=db.prepare('SELECT body FROM cards WHERE id=?').get(scene) as {body:string}|undefined;
@@ -140,18 +144,19 @@ function keep(novel:string,ids:string[]){return db.transaction(()=>{
  grid(novel);
  for(const wanted of slipRows(novel,"status='slip'").filter(s=>ids.includes(s.id)&&s.kind==='beat')){
   const made:NonNullable<Slip['made']>={batch,beat:''},title=wanted.chapterTitle||'Untitled chapter';
-  const joins=wanted.sceneId?inChapter(novel,wanted.sceneId):undefined;
-  let chapter=chapters().find(c=>c.id===(joins?.parent_id||wanted.chapter))||chapters().find(c=>!wanted.chapter&&c.title.trim().toLowerCase()===title.toLowerCase());
-  if(!chapter){made.chapter=createCard(novel,{type:'chapter',title},{note:'Made on the board'}).id;grid(novel);chapter=chapters().find(c=>c.id===made.chapter)!}
+  const joins=wanted.sceneId?inBook(novel,wanted.sceneId):undefined;
+  // A beat goes where its scene is, even when that is not in a chapter yet.
+  let chapter=joins?chapters().find(c=>c.id===joins.chapter):chapters().find(c=>c.id===wanted.chapter)||chapters().find(c=>!wanted.chapter&&c.title.trim().toLowerCase()===title.toLowerCase());
+  if(!chapter&&!joins){made.chapter=createCard(novel,{type:'chapter',title},{note:'Made on the board'}).id;grid(novel);chapter=chapters().find(c=>c.id===made.chapter)!}
   const name=wanted.scene||wanted.title;
-  let scene=joins?.id||(db.prepare("SELECT id FROM cards WHERE parent_id=? AND type='scene' AND lower(title)=lower(?)").get(chapter.id,name) as any)?.id as string|undefined;
-  if(!scene)scene=made.scene=createCard(novel,{type:'scene',title:name,parentId:chapter.id},{note:'Made on the board'}).id as string;
+  let scene=joins?.id||(db.prepare("SELECT id FROM cards WHERE parent_id=? AND type='scene' AND lower(title)=lower(?)").get(chapter!.id,name) as any)?.id as string|undefined;
+  if(!scene)scene=made.scene=createCard(novel,{type:'scene',title:name,parentId:chapter!.id},{note:'Made on the board'}).id as string;
   let lane:string|undefined;
   if(wanted.lane&&db.prepare('SELECT 1 FROM cards WHERE id=? AND novel_id=?').get(wanted.lane,novel)){
    lane=(db.prepare('SELECT id FROM lanes WHERE novel_id=? AND card_id=?').get(novel,wanted.lane) as any)?.id;
    if(!lane)lane=made.lane=createLane(novel,{card_id:wanted.lane}).id;
   }
-  made.beat=createBeat(novel,{title:wanted.title,body:wanted.body,scene_id:scene,...(lane?{lane_id:lane,slot:chapter.slot,chapter_id:chapter.id}:{})}).card.id;
+  made.beat=createBeat(novel,{title:wanted.title,body:wanted.body,scene_id:scene,...(lane?{lane_id:lane,...(chapter?{slot:chapter.slot,chapter_id:chapter.id}:{})}:{})}).card.id;
   change(wanted.id,{made});mark(wanted.id,'kept');
  }
  return {batch};
@@ -182,25 +187,25 @@ function unkeep(novel:string,batch:string){return db.transaction(()=>{
 function move(novel:string,wanted:string,laneCard:string|null,to:string,into?:string){return db.transaction(()=>{
  const chapter=chapterColumns(novel).find(c=>c.id===to);
  if(laneCard&&!grid(novel).candidates.some((c:any)=>c.id===laneCard))throw new CoreError(400,'That card cannot be a lane.');
- if(!chapter&&!to.startsWith(fresh))throw new CoreError(400,'Choose a chapter.');
- const join=into&&into!=='own'?inChapter(novel,into):undefined;
- if(into&&into!=='own'&&join?.parent_id!==to)throw new CoreError(409,'That scene is no longer in that chapter. Choose again.');
+ const join=into&&into!=='own'?inBook(novel,into):undefined;
+ if(!chapter&&!join&&!to.startsWith(fresh))throw new CoreError(400,'Choose a chapter.');
+ if(into&&into!=='own'&&join?.chapter!==to)throw new CoreError(409,'That scene has moved since. Choose again.');
  const pencilled=slipRows(novel,"id=? AND status='slip'",wanted)[0];
  if(pencilled?.kind==='beat'){
   const leaves=into==='own'||!into&&!!pencilled.sceneId&&pencilled.chapter!==to;
   if(join)change(wanted,{sceneId:join.id,scene:join.title});else if(leaves)change(wanted,{sceneId:undefined,scene:pencilled.title});
-  change(wanted,{lane:laneCard,chapter:chapter?.id||null,chapterTitle:chapter?undefined:to.slice(fresh.length)});return {ok:true};
+  change(wanted,{lane:laneCard,chapter:chapter?.id||null,chapterTitle:chapter||join?undefined:to.slice(fresh.length)});return {ok:true};
  }
  const beat=getCard(wanted);
  if(beat.novel_id!==novel||beat.type!=='beat')throw new CoreError(404,'That beat is no longer here.');
- if(!chapter)throw new CoreError(409,'Keep the beats in that chapter first, so the chapter exists.');
+ if(!chapter&&!join)throw new CoreError(409,'Keep the beats in that chapter first, so the chapter exists.');
  if(!laneCard)throw new CoreError(400,'Choose a lane.');
  const lane=(db.prepare('SELECT id FROM lanes WHERE novel_id=? AND card_id=?').get(novel,laneCard) as any)?.id||createLane(novel,{card_id:laneCard}).id;
  const scene=beat.parent_id&&getCard(beat.parent_id),alone=scene&&(db.prepare('SELECT count(*) n FROM cards WHERE parent_id=?').get(scene.id) as any).n===1;
- if(join){if(scene?.id!==join.id)moveCard(beat.id,{parentId:join.id})}else if(into==='own'&&scene&&(!alone||scene.parent_id===chapter.id))moveCard(beat.id,{parentId:null});
+ if(join){if(scene?.id!==join.id)moveCard(beat.id,{parentId:join.id})}else if(into==='own'&&scene&&(!alone||scene.parent_id===chapter!.id))moveCard(beat.id,{parentId:null});
  // A scene with one beat travels with it. A beat that leaves company gets a scene of its own.
- if(!join&&getCard(beat.id).parent_id&&alone&&scene.parent_id!==chapter.id){moveCard(scene.id,{parentId:chapter.id});moveScene(scene.id,{slot:chapter.slot,chapter_id:chapter.id})}
- placeBeat(beat.id,{lane_id:lane,slot:chapter.slot,chapter_id:chapter.id});
+ if(!join&&getCard(beat.id).parent_id&&alone&&scene.parent_id!==chapter!.id){moveCard(scene.id,{parentId:chapter!.id});moveScene(scene.id,{slot:chapter!.slot,chapter_id:chapter!.id})}
+ placeBeat(beat.id,{lane_id:lane,...(chapter?{slot:chapter.slot,chapter_id:chapter.id}:{})});
  if(!getCard(beat.id).parent_id){groupScene({beat_ids:[beat.id]})}
  if(scene&&getCard(beat.id).parent_id!==scene.id)tidy(novel,scene.id);
  return {ok:true};
@@ -250,7 +255,7 @@ export function boardState(novel:string){
   reply:!laid&&messages[0]?.role==='assistant'&&!messages[0].text.startsWith('Notes from our last chat')?messages[0].text:'',
   chapters:[...g.chapters.map(c=>({id:c.id,title:c.title,number:c.number,pencil:false})),...[...new Set(pencilled.map(b=>b.chapter).filter(c=>c.startsWith(fresh)))].map((c,i)=>({id:c,title:c.slice(fresh.length),number:g.chapters.length+i+1,pencil:true}))],
   lanes:used.flatMap(c=>titles.has(c)?[{id:c,title:(titles.get(c) as any).title}]:[]),candidates:g.candidates,beats,review:review?{id:review.id,body:review.body,changed:still<judged.length||all.length>judged.length&&!!latest?.judged}:null,
-  scenes:db.prepare("SELECT s.id,s.title,s.parent_id chapter FROM cards s JOIN cards c ON c.id=s.parent_id AND c.type='chapter' WHERE s.novel_id=? AND s.type='scene' ORDER BY s.position,s.id").all(novel) as {id:string;title:string;chapter:string}[],
+  plots:scenePlots(novel),scenes:db.prepare("SELECT s.id,s.title,coalesce(c.id,'') chapter,coalesce(c.title,'') inside FROM cards s LEFT JOIN cards c ON c.id=s.parent_id AND c.type='chapter' WHERE s.novel_id=? AND s.type='scene' ORDER BY c.position IS NULL,c.position,c.id,s.position,s.id").all(novel) as {id:string;title:string;chapter:string;inside:string}[],
   aside:slipRows(novel,"status='aside'").filter(s=>s.kind==='beat').slice(-20).reverse(),lastKept:lastKept||'',next:next?{scene:next.scene!.id,title:next.scene!.title}:null,
   chats:(db.prepare('SELECT count(*) n FROM chats c WHERE c.novel_id=? AND c.scope!=? AND EXISTS(SELECT 1 FROM messages m WHERE m.chat_id=c.id)').get(novel,board) as any).n,plot:p?{id:plot.id,status:plot.status,title:p.title,...p.pulled as PulledPlot}:null};
 }

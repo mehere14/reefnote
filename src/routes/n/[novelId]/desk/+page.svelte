@@ -5,15 +5,16 @@
  import {api} from '$lib/api';
  import {quietDesk} from '$lib/appearance';
  import {renderProse} from '$lib/markdown';
- import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Fork,type Mood,type Strike,type Tie} from '$lib/desk';
+ import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Fork,type Mood,type PlotScenes,type Strike,type Tie} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
+ import SceneOptions from '$lib/components/SceneOptions.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
  import DeskReader from '$lib/components/DeskReader.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
  type Note={text:string;beat:number;used?:boolean};
  type Draft={id:string;turn:string;status:string;text:string;mood?:Mood;undoable:boolean;marks:string[];back:string;strikes:Strike[];notes:Note[];forks:Fork[];paused:boolean};
- type State={novel:{id:string;title:string};ready:boolean;scenes:{id:string;title:string;chapter:string|null;words:number;pencil:boolean}[];
+ type State={novel:{id:string;title:string};ready:boolean;plots:PlotScenes[];scenes:{id:string;title:string;chapter:string|null;words:number;pencil:boolean}[];
   scene:{id:string;title:string;body:string;chapter:string|null;beats:{id:string;title:string;body:string}[];prose:string;words:number}|null;
   turn?:{id:string;status:string;error:string|null}|null;draft?:Draft|null;changes?:DeskChange[];read?:DeskCard[];chat?:{messages:number;notes:string}};
 
@@ -264,7 +265,7 @@
  <header>
   <b>{state?.novel.title||''}</b>
   {#if state?.scenes.length}<label><span class="sr">Scene</span><select value={scene?.id} disabled={!!busy} on:change={e=>open(e.currentTarget.value)}>
-   {#each state.scenes as s}<option value={s.id}>{s.chapter?s.chapter+' · ':''}{s.title}{s.pencil?' (in pencil)':s.words?'':' (not written)'}</option>{/each}
+   <SceneOptions scenes={state.scenes} plots={state.plots} name={s=>(s.chapter?s.chapter+' · ':'')+s.title+(s.pencil?' (in pencil)':s.words?'':' (not written)')}/>
   </select></label>{/if}
   <DeskNav {novel} at="desk" cards={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>{#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}<button disabled={!state} on:click={()=>reading=true}>Read the book</button></DeskNav>
  </header>
@@ -370,7 +371,7 @@
  header b{font:italic 500 18px var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
  header label{flex:1;min-width:0}
  header select{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
- header select{max-width:100%;font-weight:500}header option{color:var(--ink);background:var(--paper)}
+ header select{max-width:100%;font-weight:500}header select :global(option),header select :global(optgroup){color:var(--ink);background:var(--paper)}
  .desk :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .edge{display:flex;flex-direction:column;gap:12px;overflow:auto;padding:22px 6px 20px;scrollbar-width:thin;scrollbar-color:var(--desk-line) transparent}
  .edge h2{font:500 15px var(--ui);margin:0;color:var(--desk-dim)}

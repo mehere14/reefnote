@@ -65,7 +65,7 @@ Check it with `node scripts/smoke-board.mjs`.
 
 The night table and the board are given what every card says, sharing 24,000 characters, because the usual context holds only the cards a message names. The board also gets the ideas still open on the night table, marked as undecided.
 
-Move on a beat also chooses its scene: one already in that chapter, or one of its own. An empty scene the board made is cleared away when its last beat leaves, unless the writer has done anything in it.
+Move on a beat also chooses its scene: any scene in the book, or one of its own. The beat goes to the chapter that scene is in, and waits with it if it has none. Every scene picker lists scenes under their plots (`plots.ts`). A scene without a plot of its own takes the plot of its beats, one in several plots is listed once with the others named, and the rest come last under “Not in a plot yet”. An empty scene the board made is cleared away when its last beat leaves, unless the writer has done anything in it.
 
 ## The stack
 

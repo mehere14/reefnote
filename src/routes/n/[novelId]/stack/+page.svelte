@@ -3,12 +3,13 @@
  import {page} from '$app/stores';
  import {api} from '$lib/api';
  import {quietDesk} from '$lib/appearance';
- import {paragraphs,sentences,type FoundLine,type Swap} from '$lib/desk';
+ import {byPlot,paragraphs,sentences,type FoundLine,type PlotScenes,type Swap} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
+ import SceneOptions from '$lib/components/SceneOptions.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
 
  type Change={id:string;status:string;title:string;type:string;target:string;whole:boolean;before:string;after:string;swaps:Swap[];stale:boolean};
- type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;scenes:{id:string;title:string;chapter:string;words:number}[];
+ type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;plots:PlotScenes[];scenes:{id:string;title:string;chapter:string;words:number}[];
   head:{id:string;kind:'found'|'voice';title:string;body:string;batch:string;found:FoundLine[];decision:boolean;left:number}|null;set:Change[];
   scene:{id:string;title:string;text:string}|null;versions:{id:string;note:string;at:number;lost:number}[];earlier:{id:string;text:string;lost:{paragraph:number;text:string}[]}|null};
  const novel=$page.params.novelId!,path='/novels/'+novel;
@@ -62,9 +63,9 @@
  <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="stack"/></header>
  <div class="jobs" role="group" aria-label="What to do across the book">{#each jobs as [key,name]}<button aria-pressed={job===key} on:click={()=>{job=key;if(key==='back'&&scene)see()}}>{name}</button>{/each}</div>
  {#if state&&!state.scenes.length}<p class="reply">There are no written scenes yet. The stack works on scenes you have kept.</p>{/if}
- {#if job==='voice'&&state?.scenes.length}<fieldset class="paper pick"><legend>Which scenes?</legend><button type="button" on:click={()=>chosen=chosen.length===state?.scenes.length?[]:state!.scenes.map(s=>s.id)}>{chosen.length===state.scenes.length?'Choose none':'Choose all'}</button>{#each state.scenes as s}<label><input type="checkbox" bind:group={chosen} value={s.id}/> <b>{s.title}</b> <small>{s.chapter}{s.chapter?', ':''}{many(s.words,'word')}</small></label>{/each}</fieldset>{/if}
+ {#if job==='voice'&&state?.scenes.length}<fieldset class="paper pick"><legend>Which scenes?</legend><button type="button" on:click={()=>chosen=chosen.length===state?.scenes.length?[]:state!.scenes.map(s=>s.id)}>{chosen.length===state.scenes.length?'Choose none':'Choose all'}</button>{#each byPlot(state.scenes,state.plots) as g}{#if g.title}<h3>{g.title}</h3>{/if}{#each g.scenes as s}<label><input type="checkbox" bind:group={chosen} value={s.id}/> <b>{s.title}</b> <small>{s.chapter}{s.chapter?', ':''}{many(s.words,'word')}{s.also.length?', also in '+s.also.join(', '):''}</small></label>{/each}{/each}</fieldset>{/if}
  {#if job==='back'}<section class="paper" aria-label="Bring back lines">
-  <div class="pickrow"><label>Scene <select bind:value={scene} on:change={()=>{version='';see()}}><option value="">Choose a scene</option>{#each state?.scenes||[] as s}<option value={s.id}>{s.title}</option>{/each}</select></label>
+  <div class="pickrow"><label>Scene <select bind:value={scene} on:change={()=>{version='';see()}}><option value="">Choose a scene</option><SceneOptions scenes={state?.scenes||[]} plots={state?.plots||[]} name={s=>s.title+(s.chapter?' · '+s.chapter:'')}/></select></label>
    {#if scene&&state?.versions.length}<label>Earlier version <select bind:value={version} on:change={see}><option value="">Choose a version</option>{#each state.versions as v}<option value={v.id}>{when(v.at)}, {v.lost?many(v.lost,'line')+' lost since':'nothing lost'}</option>{/each}</select></label>{/if}</div>
   {#if scene&&state?.scene&&!state.versions.length&&!busy}<p>There is no earlier version of this scene with different words.</p>{/if}
   {#if state?.scene&&state.earlier}<p class="small">{state.earlier.lost.length?'Lit lines are not in the scene now. Choose the ones you want back.':'Everything in this version is still in the scene.'}</p>
@@ -112,7 +113,7 @@
  .swap{border-left:3px solid var(--desk-gold);padding-left:14px;margin-bottom:14px}.swap p{margin-bottom:4px}.swap button{display:block;padding:0}del{color:var(--dim)}ins{text-decoration:none;background:var(--soft)}.swap.off ins{text-decoration:line-through;color:var(--dim);background:none}.swap.off del{text-decoration:none;color:inherit}
  .two{display:grid;grid-template-columns:1fr 1fr;gap:34px}.two>*{min-width:0}.was p{color:var(--dim)}
  .part{font:500 18px var(--ui);color:var(--desk-dim);margin:30px 0 12px}.pile{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:14px;align-items:start}.hit{margin:0}.hit p{font-size:17px}.odd{background:var(--desk-gold-soft);border-radius:var(--radius-s);padding:4px 8px}.odd small{color:var(--pending-ink)}
- .pick{border:0}.pick legend{float:left;font:600 20px var(--serif);margin-right:12px;padding:8px 0}.pick label{display:flex;gap:10px;align-items:center;min-height:44px;clear:both;flex-wrap:wrap}.pick input{width:20px;height:20px}
+ .pick{border:0}.pick legend{float:left;font:600 20px var(--serif);margin-right:12px;padding:8px 0}.pick label{display:flex;gap:10px;align-items:center;min-height:44px;clear:both;flex-wrap:wrap}.pick h3{clear:both;font:600 15px var(--ui);color:var(--dim);margin:0;padding:14px 0 2px}.pick input{width:20px;height:20px}
  .pickrow{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:14px}.pickrow label{flex:1 1 240px;font:14px var(--ui)}select{display:block;width:100%;min-height:44px;margin-top:4px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-s)}
  .lost{display:inline;border:0;padding:2px 4px;border-radius:4px;background:var(--desk-gold-soft);color:inherit;font:inherit;text-align:left}.lost[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
  .deck{position:relative;height:170px;max-width:420px;width:100%;margin:20px auto}.deck span{position:absolute;inset:calc(var(--i)*12px) calc(var(--i)*10px) auto;height:110px;z-index:calc(5 - var(--i));background:var(--paper);color:var(--ink);border-radius:var(--radius);box-shadow:var(--shadow-lg);padding:18px 22px;font:600 19px var(--serif);opacity:calc(1 - var(--i)*.14)}

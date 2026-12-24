@@ -1,5 +1,6 @@
 import {deskAction,deskState} from '$lib/server/desk/api';
 import {boardAction,boardState} from '$lib/server/desk/board';
+import {scenePlots} from '$lib/server/desk/plots';
 import {stackAction,stackState} from '$lib/server/desk/stack';
 import {nightAction,nightState} from '$lib/server/desk/night';
 import {memory} from '$lib/server/ai/theatre-memory';
@@ -36,6 +37,7 @@ const groupResponse=await handleGroups(request,url.pathname.slice(5).split('/'))
 if(kind==='novels'){
  if(id&&action==='board'&&method==='GET')return json(boardState(id));
  if(id&&action==='board'&&method==='POST')return json(boardAction(id,await body()));
+ if(id&&action==='scene-plots'&&method==='GET')return json(scenePlots(id));
  if(id&&action==='stack'&&method==='GET')return json(stackState(id,{scene:url.searchParams.get('scene'),version:url.searchParams.get('version')}));
  if(id&&action==='stack'&&method==='POST')return json(stackAction(id,await body()));
  if(id&&action==='night'&&method==='GET')return json(nightState(id));

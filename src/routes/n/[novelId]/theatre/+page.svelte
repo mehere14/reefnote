@@ -1,4 +1,5 @@
 <script lang="ts">
+ import SceneOptions from '$lib/components/SceneOptions.svelte';
  import {renderProse} from '$lib/markdown';
  import {onMount,onDestroy,tick} from 'svelte';
  import {replaceState} from '$app/navigation';
@@ -573,7 +574,7 @@
  {#if scene}<button disabled={!!busy} on:click={()=>run(()=>load(''))}>Free brainstorm</button>{/if}
  {#if scenes.length}<select aria-label="Choose scene" value={scene} disabled={!!busy} on:change={e=>{const id=e.currentTarget.value;void run(()=>load(id))}}>
  <option value="">Open a scene…</option>
- {#each scenes as c}<option value={c.id}>{c.title}</option>{/each}
+ <SceneOptions {scenes} {novel}/>
  </select>{/if}
  </div>
 </header>
