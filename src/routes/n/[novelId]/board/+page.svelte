@@ -8,9 +8,9 @@
  import DeskNav from '$lib/components/DeskNav.svelte';
 
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;chapters:{id:string;title:string;number:number;pencil:boolean}[];
-  lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
+  lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];scenes:{id:string;title:string;chapter:string}[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
  const novel=$page.params.novelId!,path='/novels/'+novel;
- let state:State|undefined,said='',busy='',problem='',status='',open='',moving='',lane='',chapter='',dragging='',over='',lit:number[]=[],calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined;
+ let state:State|undefined,said='',busy='',problem='',status='',open='',moving='',lane='',chapter='',scene='',dragging='',over='',lit:number[]=[],calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined;
  $: pencil=state?.beats.filter(b=>b.pencil)||[];
  $: loose=state?.beats.some(b=>!b.chapter)||false;
  $: columns=[...(state?.chapters||[]),...(loose?[{id:'',title:'Not in a chapter yet',number:0,pencil:false}]:[])];
@@ -37,7 +37,10 @@
  async function send(){const text=said.trim();if(text&&!working)await run('One moment…',async()=>{await api(path+'/board','POST',{action:'ask',text});said=''})}
  const keep=(ids:string[])=>act({action:'keep',ids},ids.length===1?'Kept. It has its chapter and scene.':'Kept. Each beat has its chapter and scene.');
  const place=(id:string,l:string,c:string)=>{moving='';over='';dragging='';const b=state?.beats.find(x=>x.id===id);if(!b||(b.lane||'')===l&&b.chapter===c)return;void act({action:'move',id,lane:l||null,chapter:c},'Moved.')};
- function startMove(b:BoardBeat){moving=moving===b.id?'':b.id;lane=b.lane||'';chapter=b.chapter}
+ function startMove(b:BoardBeat){moving=moving===b.id?'':b.id;lane=b.lane||'';chapter=b.chapter;scene=b.scene?.id||(b.pencil?'':'own')}
+ // A scene belongs to its chapter, so choosing another chapter lets go of it.
+ const leave=(b:BoardBeat)=>{scene=chapter===b.chapter?b.scene?.id||(b.pencil?'':'own'):b.pencil&&!b.scene?.id?'':'own'};
+ const moveTo=(b:BoardBeat)=>{moving='';void act({action:'move',id:b.id,lane:lane||null,chapter,...(scene?{scene}:{})},'Moved.')};
  const newChat=()=>run('Writing a page of notes from this chat…',async()=>{const r=await api(path+'/desk','POST',{action:'new-chat',scene:'board'});status=r.notes?'New chat. It starts from a page of notes, and the board stays as it is.':r.problem||'This chat is already fresh.'});
  const day=(at:number)=>new Date(at).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
  onMount(()=>{
@@ -75,7 +78,7 @@
       {#if open===b.id}<p>{b.body}</p>{#if b.scene}<p class="small">Scene: {b.scene.title}{b.written?', written':''}</p>{/if}
        {#if b.note}<p class="why"><b>{b.note.verdict==='weak'?'Why it is weak':'Why it works'}</b> {b.note.why}{#if b.note.fix}<br/><b>Try</b> {b.note.fix}{/if}</p>{/if}
        <div class="row">{#if b.pencil}<button class="yes" disabled={!!busy||working} aria-label="Keep {b.title}" on:click={()=>keep([b.id])}>Keep</button><button disabled={!!busy} aria-label="Set aside {b.title}" on:click={()=>act({action:'drop',id:b.id},'Set aside. It is at the bottom if you want it back.')}>Set aside</button>{:else if b.scene?.id}<a href="/n/{novel}/desk?scene={b.scene.id}">{b.written?'Open the scene':'Write it'}</a>{/if}<button aria-expanded={moving===b.id} aria-label="Move {b.title}" on:click={()=>startMove(b)}>Move</button></div>
-       {#if moving===b.id}<div class="move"><label>Lane <select bind:value={lane}>{#if b.pencil||!b.lane}<option value="">No lane yet</option>{/if}{#each state.candidates as x}<option value={x.id}>{x.title}</option>{/each}</select></label><label>Chapter <select bind:value={chapter}>{#each state.chapters.filter(x=>b.pencil||!x.pencil) as x}<option value={x.id}>{x.title}</option>{/each}</select></label><button class="yes" disabled={!!busy||!chapter||!b.pencil&&!lane} on:click={()=>place(b.id,lane,chapter)}>Move it here</button></div>{/if}{/if}
+       {#if moving===b.id}<div class="move"><label>Lane <select bind:value={lane}>{#if b.pencil||!b.lane}<option value="">No lane yet</option>{/if}{#each state.candidates as x}<option value={x.id}>{x.title}</option>{/each}</select></label><label>Chapter <select bind:value={chapter} on:change={()=>leave(b)}>{#each state.chapters.filter(x=>b.pencil||!x.pencil) as x}<option value={x.id}>{x.title}</option>{/each}</select></label><label>Scene <select bind:value={scene}>{#if b.pencil&&!b.scene?.id}<option value="">New: {b.scene?.title||b.title}</option>{/if}{#if !b.pencil||b.scene?.id||b.scene&&b.scene.title!==b.title}<option value="own">A scene of its own</option>{/if}{#each state.scenes.filter(x=>x.chapter===chapter) as x}<option value={x.id}>{x.title}</option>{/each}</select></label><button class="yes" disabled={!!busy||!chapter||!b.pencil&&!lane} on:click={()=>moveTo(b)}>Move it here</button></div>{/if}{/if}
      </article>{/each}
     </div>{/each}{/each}
   </div></div>{/if}

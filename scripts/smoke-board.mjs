@@ -76,6 +76,15 @@ try{
   await title('The flat water').click();await button('Move The flat water').click();await p.getByLabel('Lane',{exact:false}).last().selectOption({label:'Sel Aldous'});await button('Move it here').click();await p.getByText('Moved.').waitFor();
   assert.equal((await state()).beats.find(b=>b.title==='The flat water').lane,ids.sel);await title('The flat water').click();
  });
+ await step('put a beat in a scene that already exists, then in one of its own',async()=>{
+  const beat=async()=>(await state()).beats.find(b=>b.title==='The flat water'),was=await beat(),other=(await state()).scenes.find(x=>x.chapter===was.chapter&&x.id!==was.scene.id)
+   ||(await api('novels/'+novel+'/cards','POST',{type:'scene',title:'An older scene',parentId:was.chapter})).card;
+  await p.reload();await title('The flat water').click();await p.getByText('Scene: '+was.scene.title).first().waitFor();await button('Move The flat water').click();
+  await p.getByLabel('Scene',{exact:false}).last().selectOption(other.id);await p.waitForTimeout(500);await p.screenshot({path:shots+'/6-scene.png'});await button('Move it here').click();await p.getByText('Moved.').waitFor();
+  assert.equal((await beat()).scene.id,other.id);await p.getByText('Scene: '+other.title).first().waitFor();
+  await button('Move The flat water').click();await p.getByLabel('Scene',{exact:false}).last().selectOption('own');await button('Move it here').click();await p.getByText('Moved.').waitFor();
+  const own=(await beat()).scene;assert(own.id&&own.id!==other.id,'It is still in the other scene');assert((await state()).scenes.some(x=>x.id===other.id),'The older scene has gone');await title('The flat water').click();
+ });
  await step('judge the structure, and see why',async()=>{
   await button('Judge the structure').click();await p.getByRole('heading',{name:'The structure'}).waitFor();
   assert.equal(await p.locator('.beat.weak').count(),1);await title('Tam rows out').click();await p.getByText('We never learn why he goes.').waitFor();await p.waitForTimeout(700);await p.screenshot({path:shots+'/2-judged.png'});

@@ -128,3 +128,41 @@ it('keeps a review through Keep, says when the board has moved on, and drops it 
  await b.act({action:'drop',id:s.beats[2].id});s=await b.state();expect(s.review.changed).toBe(true);
  await b.act({action:'drop',id:s.beats[1].id});s=await b.state();expect(s.review).toBeNull();expect(s.beats[0].note).toBeUndefined();
 });
+
+it('puts a beat in a scene that already exists, from pencil or after Keep, and leaves the scene alone on Undo',async()=>{
+ const b=await book(),old=(await json('POST',b.root+'/cards',{type:'scene',title:'The old scene',parentId:b.one.id})).body.card;
+ await json('PUT','cards/'+old.id+'/prose',{text:'Mine.',baseRev:(await json('GET','cards/'+old.id+'/prose')).body.rev});
+ let s=await b.run('beats');const [nine,tam]=s.beats;
+ expect(s.scenes).toEqual([{id:old.id,title:'The old scene',chapter:b.one.id}]);
+ expect((await b.act({action:'move',id:nine.id,lane:b.ines.id,chapter:b.one.id,scene:old.id})).status).toBe(200);
+ expect((await b.act({action:'move',id:tam.id,lane:b.tam.id,chapter:'new:The channel',scene:old.id})).status).toBe(409);
+ const before=types(b.id);
+ await b.act({action:'keep',ids:[nine.id]});s=await b.state();
+ expect(types(b.id)).toEqual({...before,beat:1});expect(s.beats.find((x:any)=>x.title==='Nine bells').scene.id).toBe(old.id);
+ await b.act({action:'undo-keep',batch:s.lastKept});s=await b.state();
+ expect(types(b.id)).toEqual(before);expect((await json('GET','cards/'+old.id+'/prose')).body.text).toBe('Mine.');
+ // Dragged to another chapter, a pencil beat lets go of the scene it was going to join.
+ await b.act({action:'move',id:nine.id,lane:b.ines.id,chapter:'new:The channel'});s=await b.state();
+ expect(s.beats.find((x:any)=>x.id===nine.id).scene).toEqual({id:'',title:'Nine bells'});
+ // After Keep it can still join. The empty scene the board made for it goes.
+ await b.act({action:'move',id:nine.id,lane:b.ines.id,chapter:b.one.id});await b.act({action:'keep',ids:[nine.id,tam.id]});s=await b.state();
+ const kept=s.beats.find((x:any)=>x.title==='Nine bells'),two=s.beats.find((x:any)=>x.title==='Tam rows out');expect(kept.scene.id).not.toBe(old.id);
+ expect((await b.act({action:'move',id:kept.id,lane:b.ines.id,chapter:b.one.id,scene:old.id})).status).toBe(200);
+ await b.act({action:'move',id:two.id,lane:b.tam.id,chapter:b.one.id,scene:old.id});s=await b.state();
+ expect(s.scenes.map((x:any)=>x.id)).toEqual([old.id]);expect(s.beats.filter((x:any)=>x.scene?.id===old.id)).toHaveLength(2);
+ expect([two.id,kept.id].map(i=>s.beats.find((x:any)=>x.id===i).chapter)).toEqual([b.one.id,b.one.id]);
+ // And out again, to a scene of its own, even as the last beat to leave.
+ await b.act({action:'move',id:kept.id,lane:b.ines.id,chapter:b.one.id,scene:'own'});
+ await b.act({action:'move',id:two.id,lane:b.tam.id,chapter:b.one.id,scene:'own'});s=await b.state();
+ const out=s.beats.find((x:any)=>x.id===two.id);expect(out.scene.id).not.toBe(old.id);expect(out.chapter).toBe(b.one.id);expect(s.beats.some((x:any)=>x.scene?.id===old.id)).toBe(false);expect(s.scenes.some((x:any)=>x.id===old.id)).toBe(true);
+ expect((await json('GET','cards/'+old.id+'/prose')).body.text).toBe('Mine.');
+});
+it('never clears away a scene the writer has started, or one the board did not make',async()=>{
+ const b=await book(),mine=(await json('POST',b.root+'/cards',{type:'scene',title:'Mine',parentId:b.one.id})).body.card;
+ let s=await b.run('beats');await b.act({action:'keep',ids:[s.beats[0].id]});s=await b.state();
+ const beat=s.beats.find((x:any)=>!x.pencil),first=beat.scene.id;
+ await json('PUT','cards/'+first+'/prose',{text:'Begun.',baseRev:(await json('GET','cards/'+first+'/prose')).body.rev});
+ await b.act({action:'move',id:beat.id,lane:b.ines.id,chapter:b.one.id,scene:mine.id});
+ await b.act({action:'move',id:beat.id,lane:b.ines.id,chapter:b.one.id,scene:first});
+ expect((await b.state()).scenes.map((x:any)=>x.id).sort()).toEqual([first,mine.id].sort());
+});
