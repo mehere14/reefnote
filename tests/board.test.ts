@@ -194,3 +194,48 @@ it('lists scenes under their plots, and lets a beat join one that has no chapter
  s=await b.state();expect(shown()).toEqual([['The bell',['The rope room','Breakfast + The ferry']],['The ferry',['The crossing']]]);
  expect((await json('GET',b.root+'/scene-plots')).body).toEqual(s.plots);
 });
+
+it('puts a description the writer typed into the beat word for word, through Keep',async()=>{
+ const b=await book(),about='Ines climbs to the lamp room; the glass is two degrees too warm, and nobody below has noticed.\n\n“It rang,” she says. '+'The stairs count themselves, slowly. '.repeat(190).trim();
+ const said='Call this The warm glass, put it with Ines. The description is the following: '+about;
+ let words:unknown;const reply=(title:string)=>(content:string)=>{
+  const typed=[...content.slice(content.indexOf('in numbered pieces:')).matchAll(/^(\d+)\. (.*)$/gm)],first=typed.findIndex(m=>m[2].startsWith('Ines climbs'))+1;
+  return {beats:[{title,what:'Ines finds the lamp warm.',words:words===undefined?[first,typed.length]:words,lane:b.ines.id,chapter:b.one.id,scene:'The lamp room'}]};
+ };
+ answers['Decide what they want']=()=>({kind:'beats'});answers['Break the plot into beats']=reply('The warm glass');
+ const ask=async(text=said)=>{expect((await b.act({action:'ask',text})).status).toBe(200);return b.settled()};
+ let s=await ask();expect(s.beats).toHaveLength(1);expect(s.beats[0]).toMatchObject({title:'The warm glass',body:about,lane:b.ines.id,chapter:b.one.id});
+ // Sent twice, it is there once. Another description under the same title is not lost.
+ s=await ask();expect(s.beats).toHaveLength(1);
+ s=await ask('Call this The warm glass: Ines climbs down again.');expect(s.beats.map((x:any)=>x.body)).toEqual([about,'Ines climbs down again.']);
+ await b.act({action:'keep',ids:[s.beats[0].id]});s=await b.state();expect(s.beats.find((x:any)=>!x.pencil).body).toBe(about);
+ // Numbers that point at nothing fall back to what the model wrote.
+ for(const [i,bad] of [null,[0,3],[4,2],[1,999],'all'].entries()){words=bad;answers['Break the plot into beats']=reply('Try '+i);s=await ask('Suggest one more.');expect(s.beats.find((x:any)=>x.title==='Try '+i).body).toBe('Ines finds the lamp warm.')}
+});
+
+it('lays every one of many typed beats, word for word, across chapters old and new, and says what it left out',async()=>{
+ const b=await book(),two=(await json('POST',b.root+'/cards',{type:'chapter',title:'The channel'})).body.card,homes=[[b.one.id,''],[two.id,''],[null,'Over the steeple'],[null,'']] as const;
+ const told=Array.from({length:30},(_,i)=>`Moment ${i+1}, and the tide is ${i} feet; Ines writes it down. Nobody asks her why.`);
+ const intro='Spread these beats over several chapters in the order you think works best.',said=intro+'\n\n'+told.map((t,i)=>(i+1)+'. '+t).join('\n');
+ let edit=(beats:any[])=>beats;
+ answers['Decide what they want']=()=>({kind:'beats'});
+ answers['Break the plot into beats']=content=>{
+  expect(content).toContain('"number":2');
+  const typed=[...content.slice(content.indexOf('in numbered pieces:')).matchAll(/^(\d+)\. (.*)$/gm)].map(m=>m[2]);
+  return {beats:edit(told.map((_,i)=>{const [chapter,chapter_title]=homes[i%4],first=typed.findIndex(t=>t==='Moment '+(i+1)+',')+1;return {title:'Moment '+(i+1),what:'Short.',words:[first,first+4-1],lane:b.ines.id,chapter,chapter_title,scene:'Scene '+(i+1)}}))};
+ };
+ const ask=async()=>{expect((await b.act({action:'ask',text:said})).status).toBe(200);return b.settled()};
+ let s=await ask();
+ for(const [i,t] of told.entries())expect(s.beats.find((x:any)=>x.title==='Moment '+(i+1)).body).toBe(t);
+ expect(s.beats).toHaveLength(30);expect(new Set(s.beats.map((x:any)=>x.chapter)).size).toBeGreaterThan(3);expect(s.reply).toBe('Not put in any beat: “'+intro+'”');expect(s.reply).not.toContain('Moment');
+ await b.act({action:'keep',ids:s.beats.map((x:any)=>x.id)});s=await b.state();
+ expect(s.beats.map((x:any)=>x.body).sort()).toEqual([...told].sort());expect(s.beats.every((x:any)=>!x.pencil&&x.scene)).toBe(true);expect(s.reply).toBe('');
+ await b.act({action:'undo-keep',batch:s.lastKept});for(const x of (await b.state()).beats)await b.act({action:'drop',id:x.id});
+ // One the model forgets is named, and one that reaches into the next beat does not swallow it.
+ edit=beats=>beats.filter((_,i)=>i!==4).map((x,i)=>i===1?{...x,words:[x.words[0]-1,x.words[1]]}:i===0?{...x,words:[x.words[0],x.words[1]]}:x);s=await ask();
+ expect(s.beats).toHaveLength(29);expect(s.reply).toContain(told[4]);
+ // A tail the model cut off mid-sentence is named however short it is.
+ for(const x of s.beats)await b.act({action:'drop',id:x.id});
+ edit=beats=>beats.map((x,i)=>i===7?{...x,words:[x.words[0],x.words[0]+1]}:x);s=await ask();expect(s.reply).toContain('“Ines writes it down. Nobody asks her why.”');
+ expect((await b.act({action:'ask',text:'a'.repeat(20001)})).status).toBe(400);
+});

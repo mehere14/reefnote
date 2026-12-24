@@ -19,6 +19,12 @@ const model=createServer(async(req,res)=>{
  const answer=v=>res.end('data: '+JSON.stringify({choices:[{delta:{content:typeof v==='string'?v:JSON.stringify(v)}}]})+'\n\ndata: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
  if(system.includes('thinking out loud. Decide'))return answer({kind:'ideas'});if(system.includes('exactly three short ideas'))return answer({ideas:[{title:'An idea',idea:'Something.'}]});
  if(system.includes('looking at the board'))return answer({kind});
+ if(system.includes('Break the plot into beats')&&prompt.includes('Spread these fourteen')){
+  if(broken)return answer('Sure!');
+  const typed=[...prompt.slice(prompt.indexOf('in numbered pieces:')).matchAll(/^(\d+)\. (.*)$/gm)].map(m=>m[2]),chapters=JSON.parse(prompt.slice(prompt.lastIndexOf('The board:\n')+11,prompt.indexOf('\n\nWhat the novelist just typed'))).chapters;
+  return answer({beats:Array.from({length:14},(_,i)=>{const at=typed.indexOf('Tide '+(i+1)+' comes in.')+1;return {title:'Tide '+(i+1),what:'Short.',words:[at,at+3],lane:ids.ines,chapter:i%4===3?null:chapters[i%4%chapters.length].id,chapter_title:i%4===3?'The last tide':'',scene:'Tide scene '+(i+1)}})});
+ }
+ if(system.includes('Break the plot into beats')&&prompt.includes('Call this The cold rail'))return answer({beats:[{title:'The cold rail',what:'Shortened.',words:[2,prompt.trim().match(/(\d+)\. .*$/)[1]],lane:ids.ines,chapter_title:'The count',scene:'The rail'}]});
  if(system.includes('Break the plot into beats'))return answer(broken?'Sure!':{beats:beats()});
  if(system.includes('Judge the structure')){const find=t=>JSON.parse(prompt.slice(prompt.lastIndexOf('The board:')+11)).beats.find(b=>b.title===t).id;
   return answer({summary:'The bell and the page work together. The ending arrives before Tam has a reason to be out there.',notes:[{beat:find('Nine bells'),verdict:'strong',why:'One extra stroke starts everything.',fix:''},{beat:find('Tam rows out'),verdict:'weak',why:'We never learn why he goes.',fix:'Let him see the cut page first.'}]})}
@@ -133,6 +139,20 @@ try{
   for(const at of ['desk','stack','theatre']){await p.goto(`${base}/n/${novel}/${at}`);if(at==='stack')await button('Bring back lines').click().catch(()=>{});
    if(at!=='stack')await p.locator('select optgroup[label="The ferry"]').first().waitFor({state:'attached'})}
   await p.goto(url);await title('Ten').waitFor();
+ });
+ await step('a description typed on the board is kept word for word',async()=>{
+  const mine='Ines puts her palm on the rail, and it is two degrees colder than the air. Nobody else would feel it.\n\nShe does not tell Tam.',before=(await state()).beats.length;
+  await p.getByLabel('Talk about the plot').fill('Call this The cold rail: '+mine);await button('Send').click();await title('The cold rail').waitFor();
+  const now=(await state()).beats;assert.equal(now.length,before+1);assert.equal(now.find(b=>b.title==='The cold rail').body,mine);
+  await title('The cold rail').click();assert.equal(await p.locator('.beat p').first().innerText(),mine);await p.screenshot({path:shots+'/9-words.png'});await p.locator('.beat').getByText('Set aside').click();await title('The cold rail').waitFor({state:'detached'});
+ });
+ await step('fourteen typed beats spread over chapters, and a failure gives the text back',async()=>{
+  const told=Array.from({length:14},(_,i)=>`Tide ${i+1} comes in. Ines marks it, ${i} inches over the last, and says nothing.`),all='Spread these fourteen beats across the chapters wherever each one fits best.\n\n'+told.join('\n\n'),was=(await state()).beats.length,box=p.getByLabel('Talk about the plot');
+  broken=true;await box.fill(all);await button('Send').click();await p.waitForFunction(t=>document.querySelector('textarea').value===t&&document.querySelector('form .problem'),all);broken=false;
+  await button('Send').click();await title('Tide 14').waitFor();await p.getByText('Not put in any beat: “Spread these fourteen').waitFor();
+  const now=(await state()).beats.filter(b=>b.pencil);assert.equal(now.length,14);told.forEach((t,i)=>assert.equal(now.find(b=>b.title==='Tide '+(i+1)).body,t));assert.equal(new Set(now.map(b=>b.chapter)).size,4);assert.equal((await state()).beats.length,was+14);
+  await p.evaluate(()=>document.querySelector('main').scrollTo(0,0));await p.screenshot({path:shots+'/10-many.png'});
+  for(const b of now)await api('novels/'+novel+'/board','POST',{action:'drop',id:b.id});await p.goto(url);await title('Ten').waitFor();
  });
  await step('write the next one opens the page on that scene',async()=>{
   await p.getByRole('link',{name:/^Write the next one: One bell too many/}).click();await p.waitForURL(/desk\?scene=/);await p.getByRole('heading',{name:'One bell too many'}).first().waitFor();await p.waitForLoadState('networkidle');await p.screenshot({path:shots+'/4-next.png'});
