@@ -65,6 +65,8 @@ Check it with `node scripts/smoke-board.mjs`.
 
 The night table and the board are given what every card says, sharing 24,000 characters, because the usual context holds only the cards a message names. The board also gets the ideas still open on the night table, marked as undecided.
 
+Move on a beat also chooses its scene: one already in that chapter, or one of its own. An empty scene the board made is cleared away when its last beat leaves, unless the writer has done anything in it.
+
 ## The stack
 
 `/n/<novel>/stack` works across the whole book. Everything it proposes is a set of `change` slips, each holding one scene's prose or one card's body before and after. Keep writes the whole set in one transaction and refuses if any text differs from its `before`. Undo does the same against `after`. So a set lands whole or not at all.
