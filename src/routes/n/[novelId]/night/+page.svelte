@@ -61,7 +61,7 @@
 
 <svelte:head><title>Night table · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="night" quiet={calm||$quietDesk}/>
-<main class:quiet={calm||$quietDesk}>
+<main class="desk-scroll" class:quiet={calm||$quietDesk}>
  <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="night"><button disabled={!state||!!busy||!!state.working} on:click={newChat}>New chat</button></DeskNav></header>
  <section class="table" aria-label="The table" aria-busy={!!state?.working}>
   <h1>{heading}</h1>
@@ -112,7 +112,7 @@
 </main>
 
 <style>
- main{position:relative;z-index:1;min-height:100dvh;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 20px}
+ main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 20px}
  header{display:flex;align-items:center;gap:14px;padding:10px 0;max-width:1240px;width:100%;margin:auto}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .table{flex:1;max-width:1100px;width:100%;margin:0 auto;padding:clamp(24px,6vh,70px) 0 40px}

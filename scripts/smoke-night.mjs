@@ -42,7 +42,18 @@ function listen(p,where){
 }
 const context=await browser.newContext({viewport:{width:1360,height:860}}),p=await context.newPage();listen(p,'computer');
 const button=(name,page=p)=>page.getByRole('button',{name,exact:true}).first();
-const fits=(page=p)=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+const fits=(page=p)=>page.evaluate(()=>[document.documentElement,document.querySelector('main')].every(e=>!e||e.scrollWidth<=e.clientWidth));
+/** Turn the wheel the way a person does, then see that the last thing on the page clears the bar at the bottom. */
+const reachesEnd=async(last,page=p)=>{
+ let scrolled=0;
+ for(const [width,height] of [[1360,860],[1680,937],[1024,600]]){
+  await page.setViewportSize({width,height});await page.waitForTimeout(700);await page.evaluate(()=>document.querySelector('main').scrollTo(0,0));
+  const tall=await page.evaluate(()=>{const m=document.querySelector('main');return m.scrollHeight-m.clientHeight});scrolled=Math.max(scrolled,tall);
+  await page.mouse.move(width/2,height/2);for(let i=0;i<30;i++)await page.mouse.wheel(0,400);await page.waitForTimeout(300);
+  const box=await last.boundingBox(),bar=await page.locator('form').last().boundingBox();assert(box&&box.y>=0&&box.y+box.height<=bar.y+1,'Cannot be reached at '+width+' by '+height);
+ }
+ assert(scrolled>100,'Nothing was long enough to scroll');await page.setViewportSize({width:1360,height:860});
+};
 const heading=(name,page=p)=>page.getByRole('heading',{name,exact:true}).first();
 const say=async(text,page=p)=>{await page.getByLabel('Think out loud').fill(text);await button('Send',page).click()};
 const step=async(name,fn)=>{try{await fn();console.log('PASS',name)}catch(e){await current.screenshot({path:shots+'/failure.png',fullPage:true}).catch(()=>{});console.log('FAIL',name,problems.slice(0,5));throw e}};
@@ -108,6 +119,7 @@ try{
   pace=700;await say('What does Ines do?');await button('Stop').waitFor();await p.goto('about:blank');await wait(2200);await p.goto(url);
   await heading('She writes a nine').waitFor();pace=60;
  });
+ await step('the last button can be scrolled to',async()=>{await p.setViewportSize({width:1024,height:600});await reachesEnd(button('File what we decided'))});
  await step('a new chat keeps the notes',async()=>{
   await button('New chat').click();await p.getByText('Notes from the last chat').click();await p.getByText('The bell only rings at spring tide.').first().waitFor();
  });

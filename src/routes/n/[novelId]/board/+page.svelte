@@ -53,7 +53,7 @@
 
 <svelte:head><title>Board · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="calm" quiet={calm||$quietDesk}/>
-<main class:quiet={calm||$quietDesk}>
+<main class="desk-scroll" class:quiet={calm||$quietDesk}>
  <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="board"><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/lanes">Full lanes</a></DeskNav></header>
  <section class="ask" aria-label="What to do">
   <button disabled={!state?.ready||!!busy||working} on:click={()=>act({action:'beats'})}>Suggest beats</button>
@@ -67,7 +67,7 @@
  {#if state&&!state.beats.length&&!working}<p class="reply">The board is empty. Suggest beats, or say what happens in your story and it will break it down.</p>{/if}
  {#if state?.beats.length}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="scroll" role="region" aria-label="Beats by chapter and lane" tabindex="0"><div class="grid" class:judged={!!state.review} style="--n:{columns.length}">
+  <div class="lanes" role="region" aria-label="Beats by chapter and lane" tabindex="0"><div class="grid" class:judged={!!state.review} style="--n:{columns.length}">
    <span class="corner"></span>{#each columns as c,ci}<h2 class="chapter" class:pencil={c.pencil} style="--o:{ci*1000}">{#if c.number}<small>{c.pencil?'New chapter':'Chapter '+c.number}</small>{/if}{c.title}</h2>{/each}
    {#each rows as l,ri}<h3 class="lane">{l.title}</h3>{#each columns as c,ci}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -98,7 +98,7 @@
 </main>
 
 <style>
- main{position:relative;z-index:1;min-height:100dvh;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
+ main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
  header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
@@ -109,7 +109,7 @@
  .keepbar{display:flex;align-items:center;gap:14px;margin-bottom:12px}
  .yes,.review button,.row button,.row a,.move button{min-height:44px;border:0;border-radius:22px;padding:0 14px;font:600 15px var(--ui);background:none;color:var(--accent);display:inline-flex;align-items:center;text-decoration:none}.review button{padding:0}
  .yes,.row .yes,.move .yes{background:var(--accent);color:var(--accent-ink);padding:0 20px}.keepbar .yes{background:var(--desk-gold);color:var(--desk-gold-ink)}
- .scroll{overflow-x:auto;padding-bottom:16px;margin:0 -24px 20px;padding-left:24px;padding-right:24px}
+ .lanes{overflow-x:auto;padding-bottom:16px;margin:0 -24px 20px;padding-left:24px;padding-right:24px}
  .grid{display:grid;grid-template-columns:130px repeat(var(--n),minmax(230px,1fr));gap:10px 14px;min-width:min-content}
  .chapter{font:600 17px/1.3 var(--serif);margin:0;padding-bottom:6px;border-bottom:1px solid var(--desk-line)}.chapter small{display:block;color:var(--desk-dim)}.chapter.pencil{border-bottom-style:dashed}
  .lane{font:600 15px/1.35 var(--ui);margin:0;padding:14px 8px 0 0;color:var(--desk-dim);overflow-wrap:anywhere}
@@ -128,7 +128,7 @@
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
  @media(max-width:760px){
   main{padding:0 12px}header b{display:none}.ask{margin:12px 0}.ask>*{flex:1 0 45%;justify-content:center;text-align:center;font-size:14px;padding:6px 10px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}
-  .scroll{margin:0 0 20px;padding:0;overflow:visible}.grid{display:flex;flex-direction:column;min-width:0}.chapter,.cell{order:var(--o)}.corner,.lane,.cell.empty{display:none}.phone-lane{display:block;margin:-8px 0 8px}.chapter{margin-top:12px}.two{grid-template-columns:minmax(0,1fr)}.two>div{order:-1}
+  .lanes{margin:0 0 20px;padding:0;overflow:visible}.grid{display:flex;flex-direction:column;min-width:0}.chapter,.cell{order:var(--o)}.corner,.lane,.cell.empty{display:none}.phone-lane{display:block;margin:-8px 0 8px}.chapter{margin-top:12px}.two{grid-template-columns:minmax(0,1fr)}.two>div{order:-1}
  }
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:drop .5s cubic-bezier(.2,.8,.3,1) both}@keyframes drop{from{opacity:0;transform:translateY(-18px)}}}
 </style>
