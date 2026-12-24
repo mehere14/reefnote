@@ -15,6 +15,7 @@
 - Words sent while it writes are a note for the next beat, or the answer to an open question. It stops at two questions at most, and waits as long as it takes.
 - Pause keeps every whole sentence, and Carry on continues from there.
 - Afterwards, words change only the lines they call for. **Write it fresh** starts over. Both leave the saved scene alone until Keep.
+- Below 1000 pixels wide, all four places share one phone layout (`.desk-page` in `styles.css`, `src/lib/desk-bars.ts`). The document itself scrolls, one Menu button holds the other places, and both bars slide away on the way down and return on the way up, at either end, on an error, or when focused. The message box is lifted above an iPhone's keyboard. The desk walkthrough checks this with real touch gestures, because a script can scroll a page that a finger cannot.
 - A rule the writer states goes on the Book voice card at once, under "Rules from you", with an Undo. A rule guessed from edits or cuts waits in pencil.
 - Each finished beat is checked against those rules. Words a rule bans in quotation marks are found by code, and a rewrite that repeats one is refused.
 

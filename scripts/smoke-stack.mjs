@@ -110,7 +110,7 @@ try{
  await step('every place reaches every other, on a computer and a phone',async()=>{
   const places={desk:'The page',board:'Board',night:'Night table',stack:'Stack'},phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');
   for(const page of [p,m])for(const from of Object.keys(places)){
-   await page.goto(`${base}/n/${novel}/${from}`,{waitUntil:'networkidle'});const nav=page.getByRole('navigation',{name:'Places'});
+   await page.goto(`${base}/n/${novel}/${from}`,{waitUntil:'networkidle'});const nav=page.getByRole('navigation',{name:'Places'});if(page===m)await nav.getByRole('button',{name:'Menu'}).tap();
    assert.equal(await nav.locator('[aria-current=page]').innerText(),places[from]);assert(await fits(page),'Sideways scrolling at '+from);
    for(const [to,name] of Object.entries(places))if(to!==from)assert.equal(await nav.getByRole('link',{name,exact:true}).getAttribute('href'),`/n/${novel}/${to}`);
    assert(await nav.getByRole('link',{name:'All cards'}).isVisible());await page.screenshot({path:shots+`/nav-${from}-${page===m?'phone':'computer'}.png`});

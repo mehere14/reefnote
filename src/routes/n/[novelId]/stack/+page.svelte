@@ -2,6 +2,7 @@
  import {onDestroy,onMount} from 'svelte';
  import {page} from '$app/stores';
  import {api} from '$lib/api';
+ import {deskBars} from '$lib/desk-bars';
  import {quietDesk} from '$lib/appearance';
  import {byPlot,paragraphs,sentences,type FoundLine,type PlotScenes,type Swap} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
@@ -59,7 +60,7 @@
 
 <svelte:head><title>Stack · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="cold" quiet={calm||$quietDesk}/>
-<main class="desk-scroll" class:quiet={calm||$quietDesk}>
+<main class="desk-page desk-scroll" class:quiet={calm||$quietDesk} use:deskBars>
  <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="stack"/></header>
  <div class="jobs" role="group" aria-label="What to do across the book">{#each jobs as [key,name]}<button aria-pressed={job===key} on:click={()=>{job=key;if(key==='back'&&scene)see()}}>{name}</button>{/each}</div>
  {#if state&&!state.scenes.length}<p class="reply">There are no written scenes yet. The stack works on scenes you have kept.</p>{/if}
@@ -121,6 +122,6 @@
  form p{grid-column:1/-1;margin:0;color:var(--desk-dim);min-height:22px}form .problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}textarea::placeholder{color:var(--desk-dim);opacity:1}
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
- @media(max-width:760px){main{padding:0 12px}header b{display:none}.jobs{margin:12px 0 18px}.jobs button{flex:1 0 45%;justify-content:center;padding:4px 8px;font-size:14px}.paper{padding:16px}.two{grid-template-columns:minmax(0,1fr);gap:16px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}}
+ @media(max-width:760px){main{padding:0 12px}.jobs{margin:12px 0 18px}.jobs button{flex:1 0 45%;justify-content:center;padding:4px 8px;font-size:14px}.paper{padding:16px}.two{grid-template-columns:minmax(0,1fr);gap:16px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}}
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:up .5s cubic-bezier(.2,.8,.3,1) both}main:not(.quiet) .slide{animation-name:side}main:not(.quiet) .deck span:first-child{animation:flip 1.4s ease-in-out infinite}@keyframes up{from{opacity:0;transform:translateY(22px)}}@keyframes side{from{opacity:0;transform:translateX(-40px)}}@keyframes flip{60%,100%{transform:translateX(46%) rotate(9deg);opacity:0}}}
 </style>
