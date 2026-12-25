@@ -97,6 +97,8 @@
 *,*::before,*::after{box-sizing:inherit}
 html,body{height:100%;margin:0}
 body{background:var(--page);color:var(--ink);font:14px/1.5 var(--ui);overflow:hidden;-webkit-font-smoothing:antialiased}
+/* One width of margin on every desk page, which the shared bar at the top relies on (DeskNav.svelte). */
+.desk-page{--gutter:24px}
 /* The body never scrolls, so a desk page that can grow taller than the window scrolls itself. */
 .desk-scroll{height:100dvh;overflow:hidden auto}
 .desk-scroll>*{flex-shrink:0}
@@ -107,10 +109,10 @@ body{background:var(--page);color:var(--ink);font:14px/1.5 var(--ui);overflow:hi
  html:has(.desk-page){background:var(--desk-bar)}
  body:has(.desk-page){overflow:visible;background:none}
  body:has(.desk-page):has(dialog[open]){overflow:hidden}
- .desk-page{height:auto;min-height:100dvh;overflow:visible;overflow-x:clip}
+ .desk-page{--gutter:12px;height:auto;min-height:100dvh;overflow:visible;overflow-x:clip}
  .desk-page>header,.desk-page>form{transition:transform .25s,opacity .25s}
  .desk-page>header{position:sticky;top:0;z-index:7}
- .desk-page>header::before{content:'';position:absolute;inset:0 calc(-1*var(--gutter,12px));z-index:-1;background:var(--desk-bar)}
+ .desk-page>header::before{content:'';position:absolute;inset:0;z-index:-1;background:var(--desk-bar)}
  .desk-page.bars-away:not(:has(>form [role=alert]))>:is(header,form){opacity:0;pointer-events:none}
  .desk-page.bars-away>header{transform:translateY(-100%)}
  .desk-page.bars-away:not(:has(>form [role=alert]))>form{transform:translateY(100%)}

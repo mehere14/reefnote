@@ -269,12 +269,11 @@
 
 <DeskRoom mood={room} {quiet}/>
 <main class="desk desk-page" class:quiet bind:this={desk} use:deskBars>
- <header>
-  {#if state?.scenes.length}<label><span class="sr">Scene</span><select value={scene?.id} disabled={!!busy} on:change={e=>open(e.currentTarget.value)}>
+ <DeskNav {novel} at="desk" title={state?.novel.title||''} cards={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>{#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}<button disabled={!state} on:click={()=>reading=true}>Read the book</button>
+  <svelte:fragment slot="pick">{#if state?.scenes.length}<label class="scene"><span class="sr">Scene</span><select value={scene?.id} disabled={!!busy} on:change={e=>open(e.currentTarget.value)}>
    <SceneOptions scenes={state.scenes} plots={state.plots} name={s=>(s.chapter?s.chapter+' · ':'')+s.title+(s.pencil?' (in pencil)':s.words?'':' (not written)')}/>
-  </select></label>{/if}
-  <DeskNav {novel} at="desk" title={state?.novel.title||''} cards={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>{#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}<button disabled={!state} on:click={()=>reading=true}>Read the book</button></DeskNav>
- </header>
+  </select></label>{/if}</svelte:fragment>
+ </DeskNav>
 
  <aside class="edge" bind:this={sideL} on:scroll={place} aria-label="What it read">
   {#if brought.length||left.length}<h2>From your book</h2>{/if}
@@ -371,12 +370,10 @@
 </dialog>{/if}
 
 <style>
- .desk{position:relative;z-index:1;height:100dvh;color:var(--desk-text);display:grid;grid-template:auto minmax(0,1fr) auto/minmax(190px,260px) minmax(0,700px) minmax(190px,260px);justify-content:center;gap:0 32px;padding:0 20px;font-size:15px}
+ .desk{position:relative;z-index:1;height:100dvh;color:var(--desk-text);display:grid;grid-template:auto minmax(0,1fr) auto/minmax(190px,260px) minmax(0,700px) minmax(190px,260px);justify-content:center;gap:0 32px;padding:0 var(--gutter);font-size:15px}
  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- header{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 0}
- header label{order:3;flex:1 0 100%;min-width:0}@media(min-width:1500px){header label{order:1;flex:1 1 0}}
- header label select{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
- header label select{max-width:100%;font-weight:500}header label select :global(option),header label select :global(optgroup){color:var(--ink);background:var(--paper)}
+ .desk>:global(header){grid-column:1/-1;justify-self:center;margin:0}
+ .scene{display:block;min-width:0}.scene select{width:100%;min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background-color:var(--desk-fill);color:var(--desk-text);font:500 15px var(--ui)}.scene select :global(option),.scene select :global(optgroup){color:var(--ink);background:var(--paper)}
  .desk :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .edge{display:flex;flex-direction:column;gap:12px;overflow:auto;padding:22px 6px 20px;scrollbar-width:thin;scrollbar-color:var(--desk-line) transparent}
  .edge h2{font:500 15px var(--ui);margin:0;color:var(--desk-dim)}
@@ -432,8 +429,7 @@
  .open-card h2{font:600 27px/1.2 var(--serif);margin:0}.open-card small{color:var(--dim);font:14px var(--ui)}.open-card .btn{min-height:44px}
  .open-card::backdrop{background:var(--scrim)}
  @media(max-width:999px){
-  .desk{display:flex;flex-direction:column;height:auto;padding:0 var(--gutter);--gutter:10px}
-  header{gap:8px;padding:6px 0}header label{order:1;flex:1 1 0}header label select{width:100%}header :global(nav){flex:none}header:has(label) :global(.book){flex:1 1 0}
+  .desk{display:flex;flex-direction:column;height:auto;padding:0 var(--gutter)}.desk>:global(header){justify-self:auto;margin:0 calc(-1*var(--gutter))}
   .edge{padding:4px 2px 10px;overflow:visible}.edge:not(:has(.slip)){display:none}
   .edge:not(.right){flex-direction:row;overflow-x:auto;scrollbar-width:none;align-items:flex-start}.edge:not(.right) h2{display:none}
   .edge:not(.right){gap:8px;padding-top:8px}.edge:not(.right) .slip{max-width:200px;padding:0 14px}.edge:not(.right) .face{min-height:44px}.edge:not(.right) .slip small{display:none}.edge:not(.right) .slip b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px}.edge:not(.right) .slip span,.edge:not(.right) .slip .link{display:none}.more{flex:none}
