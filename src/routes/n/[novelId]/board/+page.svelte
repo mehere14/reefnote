@@ -65,7 +65,7 @@
 <svelte:head><title>{places.board.name} · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="calm" quiet={calm||$quietDesk}/>
 <main class="desk-page desk-scroll" class:quiet={calm||$quietDesk} use:deskBars>
- <header><DeskNav {novel} at="board" title={state?.novel.title||''}><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/lanes">Full lanes</a></DeskNav></header>
+ <DeskNav {novel} at="board" title={state?.novel.title||''}><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/lanes">Full lanes</a></DeskNav>
  <section class="ask" aria-label="What to do">
   <button disabled={!state?.ready||!!busy||working} on:click={()=>act({action:'beats'})}>Suggest beats</button>
   <button disabled={!state?.ready||!!busy||working||(state?.beats.length||0)<2} on:click={()=>act({action:'review'})}>Judge the structure</button>
@@ -110,8 +110,8 @@
 
 <style>
  .move{scroll-margin:70px 0 150px}
- main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
- header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}.ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
+ main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 var(--gutter)}
+ .ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .ask{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.ask a{border-color:var(--desk-gold);color:var(--desk-gold)}
  .reply{white-space:pre-line;color:var(--desk-text);max-width:46em;margin:6px 0 18px;font:18px/1.55 var(--serif)}
@@ -133,12 +133,12 @@
  .two{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:28px}.points{margin:0;padding-left:26px;font:15px/1.5 var(--ui)}.points li{padding:6px 8px;border-radius:var(--radius-s);margin-bottom:4px}.points li.lit{background:var(--desk-gold-soft)}.points q{display:block;font-family:var(--serif)}
  .para{display:block;width:100%;text-align:left;border:0;border-left:3px solid transparent;background:none;color:inherit;font:18px/1.6 var(--serif);padding:6px 12px;margin-bottom:8px}.para[aria-pressed=true]{border-color:var(--desk-gold);background:var(--soft)}
  details{border-top:1px solid var(--desk-line);margin-bottom:20px}summary{min-height:44px;line-height:44px;color:var(--desk-dim)}details button,form p button{border:0;background:none;color:var(--desk-gold);font-weight:600;min-height:36px}
- form{position:sticky;bottom:0;z-index:3;margin:auto -24px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;padding:10px 24px max(14px,env(safe-area-inset-bottom));background:var(--desk-bar)}
+ form{position:sticky;bottom:0;z-index:3;margin:auto calc(-1*var(--gutter)) 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;padding:10px var(--gutter) max(14px,env(safe-area-inset-bottom));background:var(--desk-bar)}
  form p{grid-column:1/-1;margin:0;color:var(--desk-dim);min-height:22px}form .problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}textarea::placeholder{color:var(--desk-dim);opacity:1}
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
  @media(max-width:760px){
-  main{padding:0 12px}.ask{margin:12px 0}.ask>*{flex:1 0 45%;justify-content:center;text-align:center;font-size:14px;padding:6px 10px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}
+  .ask{margin:12px 0}.ask>*{flex:1 0 45%;justify-content:center;text-align:center;font-size:14px;padding:6px 10px}
   .lanes{margin:0 0 20px;padding:0;overflow:visible}.grid{display:flex;flex-direction:column;min-width:0}.chapter,.cell{order:var(--o)}.corner,.lane,.cell.empty{display:none}.phone-lane{display:block;margin:-8px 0 8px}.chapter{margin-top:12px}.two{grid-template-columns:minmax(0,1fr)}.two>div{order:-1}
  }
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:drop .5s cubic-bezier(.2,.8,.3,1) both}@keyframes drop{from{opacity:0;transform:translateY(-18px)}}}

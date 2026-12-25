@@ -65,7 +65,7 @@
 <svelte:head><title>{places.stack.name} · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="cold" quiet={calm||$quietDesk}/>
 <main class="desk-page desk-scroll" class:quiet={calm||$quietDesk} use:deskBars>
- <header><DeskNav {novel} at="stack" title={state?.novel.title||''}/></header>
+ <DeskNav {novel} at="stack" title={state?.novel.title||''}/>
  <div class="jobs" role="group" aria-label="What to do across the book">{#each jobs as [key,name]}<button aria-pressed={job===key} on:click={()=>{job=key;if(key==='back'&&scene)see()}}>{name}</button>{/each}</div>
  {#if state&&!state.scenes.length}<p class="reply">There are no written scenes yet. This works on scenes you have kept.</p>{/if}
  {#if job==='voice'&&state?.scenes.length}<fieldset class="paper pick"><legend>Which scenes?</legend><button type="button" on:click={()=>chosen=chosen.length===state?.scenes.length?[]:state!.scenes.map(s=>s.id)}>{chosen.length===state.scenes.length?'Choose none':'Choose all'}</button>{#each byPlot(state.scenes,state.plots) as g}{#if g.title}<h3>{g.title}</h3>{/if}{#each g.scenes as s}<label><input type="checkbox" bind:group={chosen} value={s.id}/> <b>{s.title}</b> <small>{s.chapter}{s.chapter?', ':''}{many(s.words,'word')}{s.also.length?', also in '+s.also.join(', '):''}</small></label>{/each}{/each}</fieldset>{/if}
@@ -104,8 +104,8 @@
 </main>
 
 <style>
- main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
- header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}.jobs{display:flex;gap:8px;flex-wrap:wrap}.jobs button{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
+ main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 var(--gutter)}
+ .jobs{display:flex;gap:8px;flex-wrap:wrap}.jobs button{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .jobs{justify-content:center;margin:20px 0 26px}.jobs button[aria-pressed=true]{background:var(--paper);color:var(--ink);border-color:var(--paper)}
  .reply{text-align:center;max-width:44em;margin:10px auto 24px;font:19px/1.55 var(--serif)}
@@ -121,10 +121,10 @@
  .pickrow{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:14px}.pickrow label{flex:1 1 240px;font:14px var(--ui)}select{display:block;width:100%;min-height:44px;margin-top:4px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-s)}
  .lost{display:inline;border:0;padding:2px 4px;border-radius:4px;background:var(--desk-gold-soft);color:inherit;font:inherit;text-align:left}.lost[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
  .deck{position:relative;height:170px;max-width:420px;width:100%;margin:20px auto}.deck span{position:absolute;inset:calc(var(--i)*12px) calc(var(--i)*10px) auto;height:110px;z-index:calc(5 - var(--i));background:var(--paper);color:var(--ink);border-radius:var(--radius);box-shadow:var(--shadow-lg);padding:18px 22px;font:600 19px var(--serif);opacity:calc(1 - var(--i)*.14)}
- form{position:sticky;bottom:0;z-index:6;margin:auto -24px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;padding:10px max(24px,calc((100vw - 1000px)/2)) max(14px,env(safe-area-inset-bottom));background:var(--desk-bar)}
+ form{position:sticky;bottom:0;z-index:6;margin:auto calc(-1*var(--gutter)) 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;padding:10px max(var(--gutter),calc((100vw - 1000px)/2)) max(14px,env(safe-area-inset-bottom));background:var(--desk-bar)}
  form p{grid-column:1/-1;margin:0;color:var(--desk-dim);min-height:22px}form .problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}textarea::placeholder{color:var(--desk-dim);opacity:1}
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
- @media(max-width:760px){main{padding:0 12px}.jobs{margin:12px 0 18px}.jobs button{flex:1 0 45%;justify-content:center;padding:4px 8px;font-size:14px}.paper{padding:16px}.two{grid-template-columns:minmax(0,1fr);gap:16px}form{margin:auto -12px 0;padding-left:12px;padding-right:12px}}
+ @media(max-width:760px){.jobs{margin:12px 0 18px}.jobs button{flex:1 0 45%;justify-content:center;padding:4px 8px;font-size:14px}.paper{padding:16px}.two{grid-template-columns:minmax(0,1fr);gap:16px}}
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:up .5s cubic-bezier(.2,.8,.3,1) both}main:not(.quiet) .slide{animation-name:side}main:not(.quiet) .deck span:first-child{animation:flip 1.4s ease-in-out infinite}@keyframes up{from{opacity:0;transform:translateY(22px)}}@keyframes side{from{opacity:0;transform:translateX(-40px)}}@keyframes flip{60%,100%{transform:translateX(46%) rotate(9deg);opacity:0}}}
 </style>

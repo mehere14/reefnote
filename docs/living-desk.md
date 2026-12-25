@@ -6,6 +6,8 @@
 
 The writer sees **Write** (`desk`), **Board** (`board`), **Brainstorm** (`night`), **Across the book** (`stack`) and **Story bible** (the cards). These names, and the text behind each tab's info icon, live in `src/lib/places.ts`. Addresses, stored data and the code keep the names in brackets, and so does the rest of this page.
 
+The bar at the top is one shared part (`DeskNav.svelte`): tabs on the left, the novel on the right, in the same place on every tab. It is as wide as the window, so a page's own layout or scrollbar cannot move it. Anything only one tab has goes between the two, or on a line below when the window is narrow. `scripts/smoke-header.mjs` measures this at ten widths. The story bible has its own three-column layout and keeps its own list of tabs on the left.
+
 The list in the top right corner changes the novel and loads a whole new page, so nothing carries over from one book to another. Work under way goes on in the server. Words typed but not sent stay on the device for that book and tab (`src/lib/unsent.ts`).
 
 ## What it promises
