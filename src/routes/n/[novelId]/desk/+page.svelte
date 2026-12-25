@@ -9,6 +9,7 @@
  import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Fork,type Mood,type PlotScenes,type Strike,type Tie} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
  import SceneOptions from '$lib/components/SceneOptions.svelte';
+ import SceneSetup from '$lib/components/SceneSetup.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
  import {places} from '$lib/places';
  import {keepUnsent,unsent} from '$lib/unsent';
@@ -293,6 +294,7 @@
   {#if scene}
    <h1>{scene.title}</h1>
    {#if scene.body||scene.beats.length}<div class="plan">{#if scene.body}<Markdown text={scene.body}/>{/if}{#if scene.beats.length}<ol>{#each scene.beats as b}<li><b>{b.title}.</b>{#if b.body}{" "+b.body}{/if}</li>{/each}</ol>{/if}</div>{/if}
+   {#if !writing&&editing===null}<SceneSetup {novel} scene={scene.id} written={!!scene.prose.trim()} changed={()=>void load(scene?.id).catch(e=>{problem=e.message})}/>{/if}
    {#if saved}<p class="note">This is your saved scene. The new one is still in pencil.</p>{/if}
    <div class="prose" class:pencil={!saved&&(writing||pencil||partial)}>
     {#if editing!==null}<label><span class="sr">Edit the scene</span><textarea class="edit" bind:value={editing}></textarea></label>{:else}
