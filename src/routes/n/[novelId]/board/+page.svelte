@@ -8,6 +8,8 @@
  import DeskRoom from '$lib/components/DeskRoom.svelte';
  import SceneOptions from '$lib/components/SceneOptions.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
+ import {places} from '$lib/places';
+ import {keepUnsent,unsent} from '$lib/unsent';
 
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;chapters:{id:string;title:string;number:number;pencil:boolean}[];
   lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];plots:PlotScenes[];scenes:{id:string;title:string;chapter:string;inside:string}[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
@@ -50,6 +52,8 @@
  const moveTo=(b:BoardBeat)=>{moving='';void act({action:'move',id:b.id,lane:lane||null,chapter,...(scene?{scene}:{})},'Moved.')};
  const newChat=()=>run('Writing a page of notes from this chat…',async()=>{const r=await api(path+'/desk','POST',{action:'new-chat',scene:'board'});status=r.notes?'New chat. It starts from a page of notes, and the board stays as it is.':r.problem||'This chat is already fresh.'});
  const day=(at:number)=>new Date(at).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+ said=unsent(novel,'board');
+ $: keepUnsent(novel,'board',said);
  onMount(()=>{
   const motion=matchMedia('(prefers-reduced-motion:reduce)'),fit=()=>{calm=motion.matches};fit();motion.addEventListener('change',fit);
   void load().catch(e=>{problem=e.message});
@@ -58,10 +62,10 @@
  onDestroy(()=>{dead=true;clearTimeout(timer)});
 </script>
 
-<svelte:head><title>Board · {state?.novel.title||'Reefnote'}</title></svelte:head>
+<svelte:head><title>{places.board.name} · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="calm" quiet={calm||$quietDesk}/>
 <main class="desk-page desk-scroll" class:quiet={calm||$quietDesk} use:deskBars>
- <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="board"><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/lanes">Full lanes</a></DeskNav></header>
+ <header><DeskNav {novel} at="board" title={state?.novel.title||''}><button disabled={!state||!!busy||working} on:click={newChat}>New chat</button><a href="/n/{novel}/lanes">Full lanes</a></DeskNav></header>
  <section class="ask" aria-label="What to do">
   <button disabled={!state?.ready||!!busy||working} on:click={()=>act({action:'beats'})}>Suggest beats</button>
   <button disabled={!state?.ready||!!busy||working||(state?.beats.length||0)<2} on:click={()=>act({action:'review'})}>Judge the structure</button>
@@ -107,8 +111,7 @@
 <style>
  .move{scroll-margin:70px 0 150px}
  main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
- header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
+ header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}.ask>*{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .ask{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}.ask a{border-color:var(--desk-gold);color:var(--desk-gold)}
  .reply{white-space:pre-line;color:var(--desk-text);max-width:46em;margin:6px 0 18px;font:18px/1.55 var(--serif)}

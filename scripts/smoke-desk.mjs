@@ -76,7 +76,7 @@ try{
   novel=new URL(p.url()).pathname.split('/')[2];
  });
  await step('the desk says what to do in a book with no scenes',async()=>{
-  await button('Living desk').click();
+  await button('Write').click();
   await p.getByRole('heading',{name:'Nothing to write yet'}).waitFor();
   await p.getByRole('link',{name:'Add a scene',exact:true}).click();
   await p.waitForURL(/chapters/);
@@ -98,7 +98,7 @@ try{
 
  await step('take a scene to the desk from its card',async()=>{
   await p.goto(`${base}/n/${novel}/chapters/${scene.id}`);
-  await button('Take to the desk').click();
+  await button('Open in Write').click();
   await p.getByRole('heading',{name:'One bell too many'}).waitFor();
   await p.screenshot({path:shots+'/1-empty.png'});
  });

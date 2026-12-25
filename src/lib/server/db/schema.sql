@@ -133,6 +133,13 @@ CREATE TABLE llm_requests (
  tokens_out INTEGER,
  status TEXT NOT NULL,
  input_cost_usd REAL,
- output_cost_usd REAL
+ output_cost_usd REAL,
+ tool TEXT
 );
+CREATE TABLE tool_uses (
+ id TEXT PRIMARY KEY,
+ tool TEXT NOT NULL,
+ used_at INTEGER NOT NULL
+);
+CREATE INDEX tool_uses_at ON tool_uses(used_at);
 CREATE INDEX llm_requests_started ON llm_requests(started_at);

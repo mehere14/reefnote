@@ -1,6 +1,6 @@
 <script lang="ts">
  import {onDestroy,onMount,tick} from 'svelte';
- import {goto,replaceState} from '$app/navigation';
+ import {beforeNavigate,goto,replaceState} from '$app/navigation';
  import {page} from '$app/stores';
  import {api} from '$lib/api';
  import {deskBars,phone} from '$lib/desk-bars';
@@ -10,6 +10,8 @@
  import DeskRoom from '$lib/components/DeskRoom.svelte';
  import SceneOptions from '$lib/components/SceneOptions.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
+ import {places} from '$lib/places';
+ import {keepUnsent,unsent} from '$lib/unsent';
  import DeskReader from '$lib/components/DeskReader.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
@@ -242,39 +244,42 @@
  $: if(left||changes)void tick().then(()=>{if(!dead)place()});
  const label=(type:string)=>({style:'Voice',object:'Object',setting:'Place'} as Record<string,string>)[type]||type[0].toUpperCase()+type.slice(1);
 
+ said=unsent(novel,'desk');
+ $: keepUnsent(novel,'desk',said);
  onMount(()=>{
   const width=matchMedia(phone),motion=matchMedia('(prefers-reduced-motion:reduce)');
   const fit=()=>{wide=!width.matches;calm=motion.matches;place()};
   fit();width.addEventListener('change',fit);motion.addEventListener('change',fit);
   const query=$page.url.searchParams;
-  void run('Opening the desk…',async()=>{
+  void run('Opening your scene…',async()=>{
    await load(query.get('scene'));
    if(!writing)describe();
    const card=query.get('card');
-   if(card){const found=(await api('/cards/'+card)).card;if(found.novel_id===novel){brought=[{id:found.id,type:found.type,title:found.title,line:found.body.split('\n').find((l:string)=>l.trim()&&!l.startsWith('#'))||''}];status='“'+found.title+'” is on the desk and will be read with your next request.'}}
+   if(card){const found=(await api('/cards/'+card)).card;if(found.novel_id===novel){brought=[{id:found.id,type:found.type,title:found.title,line:found.body.split('\n').find((l:string)=>l.trim()&&!l.startsWith('#'))||''}];status='“'+found.title+'” will be read with your next request.'}}
   });
   return()=>{width.removeEventListener('change',fit);motion.removeEventListener('change',fit)};
  });
+ // Words being edited in the pencil version live only on this page until Done editing.
+ beforeNavigate(n=>{if(editing!==null&&editing!==(draft?.text||'')&&(n.type==='leave'||!confirm('Leave without saving your edits to this scene?')))n.cancel()});
  onDestroy(()=>{dead=true;stop();clearTimeout(flashTimer)});
 </script>
 
-<svelte:head><title>{scene?.title||'Living desk'} · {state?.novel.title||'Reefnote'}</title></svelte:head>
+<svelte:head><title>{scene?.title||places.desk.name} · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <svelte:window on:resize={place} on:scroll={scrolled}/>
 
 <DeskRoom mood={room} {quiet}/>
 <main class="desk desk-page" class:quiet bind:this={desk} use:deskBars>
  <header>
-  <b>{state?.novel.title||''}</b>
   {#if state?.scenes.length}<label><span class="sr">Scene</span><select value={scene?.id} disabled={!!busy} on:change={e=>open(e.currentTarget.value)}>
    <SceneOptions scenes={state.scenes} plots={state.plots} name={s=>(s.chapter?s.chapter+' · ':'')+s.title+(s.pencil?' (in pencil)':s.words?'':' (not written)')}/>
   </select></label>{/if}
-  <DeskNav {novel} at="desk" cards={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>{#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}<button disabled={!state} on:click={()=>reading=true}>Read the book</button></DeskNav>
+  <DeskNav {novel} at="desk" title={state?.novel.title||''} cards={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>{#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}<button disabled={!state} on:click={()=>reading=true}>Read the book</button></DeskNav>
  </header>
 
  <aside class="edge" bind:this={sideL} on:scroll={place} aria-label="What it read">
   {#if brought.length||left.length}<h2>From your book</h2>{/if}
   {#each brought.filter(b=>!left.some(c=>c.id===b.id)) as c (c.id)}
-   <article class="slip"><button class="face" on:click={()=>look(c.id)}><b>{c.title}</b><span>{c.line}</span><small>Brought by you</small></button><button class="link" on:click={()=>brought=brought.filter(b=>b.id!==c.id)}>Take off the desk</button></article>
+   <article class="slip"><button class="face" on:click={()=>look(c.id)}><b>{c.title}</b><span>{c.line}</span><small>Brought by you</small></button><button class="link" on:click={()=>brought=brought.filter(b=>b.id!==c.id)}>Leave it out</button></article>
   {/each}
   {#each left.slice(0,shown) as c (c.id)}
    <article class="slip in" class:lit={lit===c.id||flash===c.id} id="card-{c.id}" on:mouseenter={()=>light(c.id)} on:mouseleave={()=>light('')}>
@@ -327,7 +332,7 @@
    {#if chats}<div class="chats"><h2>Earlier chats about this scene</h2>{#each chats as c}<button disabled={writing||!!busy} on:click={()=>resume(c.id)}><span>{c.preview||'Notes only'}</span><small>{new Date(c.created_at).toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})} · {c.message_count} messages</small></button>{:else}<p class="note">There are none yet.</p>{/each}</div>{/if}
    {#if !writing}<button class="link" disabled={!!busy} on:click={showChats}>{chats?'Hide earlier chats':'Earlier chats'}</button>{/if}
   {:else if state}
-   <h1>Nothing to write yet</h1><p class="note">The desk writes scenes, and this book has none. Add a chapter and a scene, with a line about what happens, then come back.</p><a class="btn" href="/n/{novel}/chapters">Add a scene</a> <a class="btn ghost" href="/n/{novel}/night">Think it through first</a>
+   <h1>Nothing to write yet</h1><p class="note">This is where scenes get written, and this book has none. Add a chapter and a scene, with a line about what happens, then come back.</p><a class="btn" href="/n/{novel}/chapters">Add a scene</a> <a class="btn ghost" href="/n/{novel}/night">Think it through first</a>
   {/if}
  </section>
 
@@ -362,17 +367,16 @@
 {#if reading&&state}<DeskReader {novel} title={state.novel.title} at={scene?.id} on:close={()=>reading=false}/>{/if}
 {#if opened}<dialog class="open-card" bind:this={openedDialog} on:close={()=>opened=null} aria-label={opened.title}>
  <h2>{opened.title}</h2><small>{label(opened.type)}</small><Markdown text={opened.body||'This card has no notes yet.'}/>
- <div class="row"><button class="btn" on:click={()=>openedDialog?.close()}>Close</button><button class="btn ghost" on:click={()=>goto(link(opened))}>Open in All cards</button></div>
+ <div class="row"><button class="btn" on:click={()=>openedDialog?.close()}>Close</button><button class="btn ghost" on:click={()=>goto(link(opened))}>Open in the story bible</button></div>
 </dialog>{/if}
 
 <style>
  .desk{position:relative;z-index:1;height:100dvh;color:var(--desk-text);display:grid;grid-template:auto minmax(0,1fr) auto/minmax(190px,260px) minmax(0,700px) minmax(190px,260px);justify-content:center;gap:0 32px;padding:0 20px;font-size:15px}
  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- header{grid-column:1/-1;display:flex;align-items:center;gap:14px;padding:10px 0}
- header b{font:italic 500 18px var(--serif);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
- header label{flex:1;min-width:0}
- header select{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
- header select{max-width:100%;font-weight:500}header select :global(option),header select :global(optgroup){color:var(--ink);background:var(--paper)}
+ header{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 0}
+ header label{order:3;flex:1 0 100%;min-width:0}@media(min-width:1500px){header label{order:1;flex:1 1 0}}
+ header label select{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center;white-space:nowrap}
+ header label select{max-width:100%;font-weight:500}header label select :global(option),header label select :global(optgroup){color:var(--ink);background:var(--paper)}
  .desk :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .edge{display:flex;flex-direction:column;gap:12px;overflow:auto;padding:22px 6px 20px;scrollbar-width:thin;scrollbar-color:var(--desk-line) transparent}
  .edge h2{font:500 15px var(--ui);margin:0;color:var(--desk-dim)}
@@ -429,7 +433,7 @@
  .open-card::backdrop{background:var(--scrim)}
  @media(max-width:999px){
   .desk{display:flex;flex-direction:column;height:auto;padding:0 var(--gutter);--gutter:10px}
-  header{gap:8px;padding:6px 0}header b{display:none}header select{width:100%}
+  header{gap:8px;padding:6px 0}header label{order:1;flex:1 1 0}header label select{width:100%}header :global(nav){flex:none}header:has(label) :global(.book){flex:1 1 0}
   .edge{padding:4px 2px 10px;overflow:visible}.edge:not(:has(.slip)){display:none}
   .edge:not(.right){flex-direction:row;overflow-x:auto;scrollbar-width:none;align-items:flex-start}.edge:not(.right) h2{display:none}
   .edge:not(.right){gap:8px;padding-top:8px}.edge:not(.right) .slip{max-width:200px;padding:0 14px}.edge:not(.right) .face{min-height:44px}.edge:not(.right) .slip small{display:none}.edge:not(.right) .slip b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px}.edge:not(.right) .slip span,.edge:not(.right) .slip .link{display:none}.more{flex:none}

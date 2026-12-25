@@ -10,7 +10,9 @@ import {canSearch,googleSearch,searchGoogle} from '../ai/google-search';
 import {researchTool,usableResults} from '../ai/research-tool';
 import {getConfig} from '../ai/settings';
 import {recall,recalledText} from '../ai/theatre-recall';
+import {use,useIfDone} from '../usage';
 import {noticeChanges} from './draft';
+import {peoplePrompt,peopleReply,readPeople,savePeople,unsavePeople,whoIsWho} from './people';
 import {everyCard,tableAt,type Kit} from './table';
 
 /** The night table keeps its own chat for each book. */
@@ -27,16 +29,18 @@ const action=z.discriminatedUnion('action',[
  z.object({action:z.literal('name'),id,card:id.optional()}),
  z.object({action:z.literal('unname'),id}),
  z.object({action:z.literal('file')}),
+ z.object({action:z.literal('tick'),id,person:z.number().int().min(0).optional(),part:z.number().int().min(0).optional(),bond:z.number().int().min(0).optional(),off:z.boolean()}),
+ z.object({action:z.enum(['keep-people','undo-people']),id}),
  z.object({action:z.literal('stop')}),
 ]);
 const {jobs,slipRows,slip,lay,mark,change,say,begin,strong,light,progress}=tableAt(night);
 const book=(kit:Kit,said:string)=>assemble(kit.novel,'premise','brainstorm',said,kit.c,1,true,false,[],undefined,night).text+everyCard(kit.novel);
 const table=(novel:string)=>JSON.stringify({on_the_table:slipRows(novel,"status='slip'").filter(s=>s.kind==='idea').slice(-12).map(s=>({title:s.title,idea:s.body})),set_aside:slipRows(novel,"status='aside'").filter(s=>s.kind==='idea').slice(-20).map(s=>s.title)});
 
-const routePrompt=`A novelist is thinking out loud. Decide what they want. Return only JSON: {"kind":"ideas|names|answer|check","subject":"..."}.
-"names" when they ask what to call someone or something. "answer" when they ask what their own book already says. "check" when they ask whether something is true, possible or realistic in the real world. "ideas" for everything else, and when unsure.
+const routePrompt=`A novelist is thinking out loud. Decide what they want. Return only JSON: {"kind":"ideas|names|answer|check|people","subject":"..."}.
+"names" when they ask what to call someone or something. "answer" when they ask what their own book already says. "check" when they ask whether something is true, possible or realistic in the real world. "people" when they tell you to make or add to a character or group, say how named people are related, or state as settled what a named person wants, fears, looks like or is. "ideas" when they are only wondering about a person, for everything else, and when unsure.
 "subject" is, for "check", one plain question to look up that gives away nothing about the book: no character names, no title, no plot. Otherwise it is an empty string.`;
-const route=z.object({kind:z.enum(['ideas','names','answer','check']).catch('ideas'),subject:z.string().max(400).default('')});
+const route=z.object({kind:z.enum(['ideas','names','answer','check','people']).catch('ideas'),subject:z.string().max(400).default('')});
 const short=(max:number)=>z.string().trim().min(1).max(max);
 const ideasPrompt=`
 Think with the novelist. Offer exactly three short ideas that answer what they just said, each going a different way. Build on this book as it is. Do not repeat an idea that is on the table or was set aside.
@@ -62,9 +66,27 @@ const cardReply=z.object({title:short(160),body:short(12000)});
 const everything=(novel:string)=>db.prepare('SELECT id,type,title,aliases,body FROM cards WHERE novel_id=?').all(novel) as any[];
 const taken=(novel:string)=>everything(novel).filter(c=>['character','group','setting','object'].includes(c.type)).flatMap(c=>[c.title,...JSON.parse(c.aliases)] as string[]);
 
+/** Everything they told it in this chat, so words from three messages ago still count as theirs. */
+const spoken=(novel:string)=>{const chat=activeChat(novel,night);return chat?(db.prepare("SELECT text FROM messages WHERE chat_id=? AND role='user' ORDER BY created_at,rowid").all(chat.id) as {text:string}[]).map(m=>m.text).join('\n\n'):''};
+async function introduce(kit:Kit,said:string,about?:Slip){
+ kit.status('Writing down who they are');
+ const before=about?about.kind==='people'?'\n\nThis is waiting for them to check, and they want it changed. Return all of it again with the change made: '+JSON.stringify({people:about.people,links:about.bonds}):'\n\nThey are talking about this idea: '+about.title+': '+about.body:'';
+ const words=spoken(kit.novel)+'\n\n'+said;
+ const reply=await strong(kit,peopleReply,getPrompt('preamble')+peoplePrompt,book(kit,said)+'\n\nWho has a card already:\n'+whoIsWho(kit.novel,words.slice(-8000))+before+'\n\nWhat they just said:\n'+said);
+ const {people,bonds,already}=readPeople(kit.novel,reply,words,about?.kind==='people'?about:undefined);
+ if(!people.length&&!bonds.length)return say(kit.novel,'assistant',already.length?'That is in your book already: '+already.join('; ')+'.':'I found nothing new to put on a card. Say who they are, such as “Tam is Ines’s brother”.');
+ const names=people.map(p=>p.name),title=names.length?names.slice(0,4).join(', ')+(names.length>4?' and '+(names.length-4)+' more':''):'New links';
+ db.transaction(()=>{if(about?.kind==='people'){slip(kit.novel,about.id);mark(about.id,'joined')}lay(kit,[{kind:'people',title,body:said.slice(0,600),people,bonds,...(already.length?{already}:{})}])})();
+ say(kit.novel,'assistant','Ready to check. '+[...people.map(p=>p.name+(p.parts.length?': '+p.parts.map(x=>(x.heading?x.heading+', ':'')+x.text).join(' '):'')),...bonds.map(b=>b.from+' '+b.label+' '+b.to)].join('. ')+'. None of it is in the book yet.');
+}
 async function understand(kit:Kit,said:string,about?:Slip){
+ if(about?.kind==='people')return use('night.people',()=>introduce(kit,said,about));
  kit.status('Reading what you said');
  const wanted=await light(kit,route,routePrompt,said,300).catch(error=>{if(kit.signal.aborted)throw error;return {kind:'ideas' as const,subject:''}});
+ return use('night.'+wanted.kind,()=>respond(kit,said,wanted,about));
+}
+async function respond(kit:Kit,said:string,wanted:z.infer<typeof route>,about?:Slip){
+ if(wanted.kind==='people')return introduce(kit,said,about);
  if(wanted.kind==='check'){
   const question=wanted.subject.trim()||said;
   if(!researchTool()&&!canSearch(kit.c))return say(kit.novel,'assistant','No web search is set up, so I cannot check that against real sources. You can still think it through here as an idea.');
@@ -113,7 +135,7 @@ async function look(kit:Kit,question:Slip){
   if(!web){mark(question.id,'aside');return say(kit.novel,'assistant','Google gave no sources for “'+question.body+'”. Treat it as an idea, not a fact.')}
   db.transaction(()=>{lay(kit,[{kind:'fact',title:question.body,body:'',web,about:question.about}]);mark(question.id,'used')})();
   // Only the question goes in the chat. The chat is sent to the model later, and Google's answer must not be.
-  return say(kit.novel,'assistant','Looked up “'+question.body+'”. What Google found is on the table.');
+  return say(kit.novel,'assistant','Looked up “'+question.body+'”. What Google found is here.');
  }
  if(!tool)throw new CoreError(409,'No web search is set up.');
  kit.status('Searching with '+tool.name);
@@ -149,6 +171,9 @@ async function file(kit:Kit){
 export function nightAction(novel:string,input:unknown){
  getNovel(novel);
  const op=action.parse(input);
+ return useIfDone('night.'+op.action,()=>act(novel,op));
+}
+function act(novel:string,op:z.infer<typeof action>){
  switch(op.action){
   case 'think':{
    const about=op.about?slip(novel,op.about):undefined;
@@ -180,17 +205,26 @@ export function nightAction(novel:string,input:unknown){
    if(s.kind!=='name'||s.chosen)throw new CoreError(400,'That is not a name you can use.');
    const card=op.card&&db.prepare('SELECT * FROM cards WHERE id=? AND novel_id=?').get(op.card,novel) as any;
    if(!card)throw new CoreError(404,'Choose whose name it is.');
-   updateCard(card.id,{title:s.title,baseRev:card.rev},{source:'ai',note:'Named at the night table'});
+   updateCard(card.id,{title:s.title,baseRev:card.rev},{source:'ai',note:'Named while brainstorming'});
    change(s.id,{chosen:{card:card.id,was:card.title}});
    return {ok:true};
   })();
   case 'unname':return db.transaction(()=>{
    const s=slip(novel,op.id),card=s.chosen&&db.prepare('SELECT * FROM cards WHERE id=?').get(s.chosen.card) as any;
    if(!card||card.title!==s.title)throw new CoreError(409,'That card was renamed since, so nothing was undone.');
-   updateCard(card.id,{title:s.chosen!.was,baseRev:card.rev},{source:'restore',note:'Undid a name from the night table'});
+   updateCard(card.id,{title:s.chosen!.was,baseRev:card.rev},{source:'restore',note:'Undid a name from brainstorming'});
    change(s.id,{chosen:undefined});
    return {ok:true};
   })();
+  case 'tick':{
+   const s=slip(novel,op.id),{off}=op;
+   const person=op.person===undefined?undefined:s.people?.[op.person],line=op.bond!==undefined?s.bonds?.[op.bond]:op.part!==undefined?person?.parts[op.part]:person;
+   if(s.kind!=='people'||!line)throw new CoreError(400,'That line is not here.');
+   line.off=off;change(s.id,{people:s.people,bonds:s.bonds});
+   return {ok:true};
+  }
+  case 'keep-people':return db.transaction(()=>{const s=slip(novel,op.id);if(s.kind!=='people')throw new CoreError(400,'There are no characters here.');change(s.id,{saved:savePeople(novel,s)});mark(s.id,'kept');return {ok:true}})();
+  case 'undo-people':return db.transaction(()=>{const s=slip(novel,op.id,['kept']);unsavePeople(novel,s.saved!);change(s.id,{saved:undefined});mark(s.id,'slip');return {ok:true}})();
   case 'stop':jobs.get(novel)?.abort.abort();return {ok:true};
  }
 }
@@ -211,6 +245,6 @@ export function nightState(novel:string){
  return {novel:{id:info.id,title:info.title},ready:!!getConfig(),web:researchTool()?.name||(canSearch(getConfig())?googleSearch:null),empty:!(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND type NOT IN ('premise','outline','style') LIMIT 1").get(novel))&&!(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND type='premise' AND trim(body)!=''").get(novel)),
   working,error,
   question:messages.filter(m=>m.role==='user').at(-1)?.text||'',reply:spoke,
-  slips:slipRows(novel,"status='slip'"),aside:slipRows(novel,"status='aside'").filter(s=>['idea','name'].includes(s.kind)).slice(-20).reverse(),changes,notes,
+  slips:slipRows(novel,"(status='slip' OR status='kept' AND turn_id IN (SELECT id FROM turns WHERE chat_id IS ?))",chat?.id??null),aside:slipRows(novel,"status='aside'").filter(s=>['idea','name','people'].includes(s.kind)).slice(-20).reverse(),changes,notes,
   cards:db.prepare("SELECT id,type,title FROM cards WHERE novel_id=? AND type IN ('character','group','setting','object') ORDER BY type,title").all(novel),types:types.filter(t=>CARD_TYPES.includes(t))};
 }

@@ -36,11 +36,11 @@
  $: count=written.flatMap(c=>c.scenes).reduce((n,s)=>n+(s.text.match(/\S+/g)?.length||0),0);
 </script>
 <dialog bind:this={dialog} on:close={()=>close('close')} aria-label="Read the book">
- <header><span>{title}{#if count}{' · '}{count.toLocaleString()} words, about {Math.max(1,Math.round(count/250))} min{/if}</span><button class="btn" on:click={()=>dialog.close()}>Back to the desk</button></header>
+ <header><span>{title}{#if count}{' · '}{count.toLocaleString()} words, about {Math.max(1,Math.round(count/250))} min{/if}</span><button class="btn" on:click={()=>dialog.close()}>Back to writing</button></header>
  <div class="scroll">
   {#if problem}<p role="alert">{problem}</p>
   {:else if !ready}<p class="aside" role="status">Opening the book…</p>
-  {:else if !written.length}<p class="aside">Nothing is kept yet. When you keep a scene at the desk, it appears here.</p>{/if}
+  {:else if !written.length}<p class="aside">Nothing is kept yet. When you keep a scene, it appears here.</p>{/if}
   {#each written as chapter (chapter.id)}
    <h2>{chapter.title}</h2>
    {#each chapter.scenes as scene (scene.id)}

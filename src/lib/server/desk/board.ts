@@ -10,6 +10,7 @@ import {getConfig} from '../ai/settings';
 import {chapterColumns} from '../lanes/chapters';
 import {createBeat,createLane,deleteLane,grid,groupScene,moveScene,placeBeat} from '../lanes/service';
 import {scenePlots} from './plots';
+import {use,useIfDone} from '../usage';
 import {everyCard,openIdeas,tableAt,type Kit} from './table';
 
 export const board='board';
@@ -237,12 +238,15 @@ function move(novel:string,wanted:string,laneCard:string|null,to:string,into?:st
 export function boardAction(novel:string,input:unknown){
  getNovel(novel);
  const op=action.parse(input);
+ return useIfDone('board.'+op.action,()=>act(novel,op));
+}
+function act(novel:string,op:z.infer<typeof action>){
  switch(op.action){
   case 'ask':{
    const result=begin(novel,op.text,async kit=>{
     kit.status('Reading what you said');
     const {kind}=await light(kit,z.object({kind:z.enum(['beats','review','plot']).catch('beats')}),routePrompt,op.text,200).catch(error=>{if(kit.signal.aborted)throw error;return {kind:'beats' as const}});
-    return kind==='review'?review(kit):kind==='plot'?pull(kit):suggest(kit,op.text);
+    return use('board.'+kind,()=>kind==='review'?review(kit):kind==='plot'?pull(kit):suggest(kit,op.text));
    });
    say(novel,'user',op.text);
    return result;

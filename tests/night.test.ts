@@ -116,6 +116,66 @@ it('spots names a reader could confuse',()=>{
  expect(clash('Oriel',['Ines Marrow','Tam'])).toBe('');expect(clash('The Lamp',['The Drowned Bell'])).toBe('');
 });
 
+const family={people:[{name:'Oren',card:null,type:'character',summary:'A ferryman.',quote:'a ferryman',parts:[{heading:'Wound',text:'He left his brother behind.',quote:'left his brother behind'},{heading:'Fatal flaw',text:'He never asks for help.',quote:''}]},{name:'Sabe',card:null,parts:[]},{name:'Little Tuck',card:null,parts:[]}],
+ links:[{from:'Oren',label:'husband of',to:'Sabe',quote:'husband of Sabe'},{from:'Sabe',label:'wife of',to:'Oren',quote:'husband of Sabe'},{from:'Oren',label:'father of',to:'Little Tuck',quote:'father of Little Tuck and Wren'},{from:'Oren',label:'father of',to:'Wren',quote:'father of Little Tuck and Wren'},{from:'Sabe',label:'mother of',to:'Little Tuck',quote:''},{from:'Sabe',label:'mother of',to:'Wren',quote:''}]};
+const told='Create Oren, a ferryman who left his brother behind. He is the husband of Sabe and the father of Little Tuck and Wren.';
+const linksOf=(id:string)=>(db.prepare('SELECT a.title a,l.label,b.title b FROM links l JOIN cards a ON a.id=l.from_id JOIN cards b ON b.id=l.to_id WHERE l.novel_id=? ORDER BY l.rowid').all(id) as any[]).map(l=>[l.a,l.label,l.b].join(' '));
+it('makes a whole family and its five links from one message, and Undo takes back all of it',async()=>{
+ answers['thinking out loud. Decide']=()=>({kind:'people'});answers['telling you about the people']=()=>family;
+ const b=await book(),before=count(b.id);let s=await b.think(told);
+ const slip=s.slips[0];
+ expect(slip).toMatchObject({kind:'people',status:'slip'});expect(slip.people.map((p:any)=>p.name)).toEqual(['Oren','Sabe','Little Tuck','Wren']);
+ // Its own ideas are marked, and one marriage is one link.
+ expect(slip.people[0].parts.map((x:any)=>[x.heading,x.yours])).toEqual([['',true],['Wound',true],['Flaw',false]]);
+ expect(slip.bonds.map((x:any)=>[x.from,x.label,x.to,x.yours].join(' '))).toEqual(['Oren husband of Sabe true','Oren father of Little Tuck true','Oren father of Wren true','Sabe mother of Little Tuck false','Sabe mother of Wren false']);
+ expect(count(b.id)).toBe(before);expect(linksOf(b.id)).toEqual([]);
+ expect((await json('POST','suggestions/'+slip.id+'/accept',{})).status).toBeGreaterThanOrEqual(400);
+ const act=async(action:string)=>{const r=await b.act({action,id:slip.id});expect([action,r.status,r.body.error]).toEqual([action,200,undefined]);s=await b.state()};
+ await act('keep-people');expect(count(b.id)).toBe(before+4);expect(linksOf(b.id)).toHaveLength(5);expect(s.slips[0].status).toBe('kept');
+ const oren=(db.prepare("SELECT * FROM cards WHERE novel_id=? AND title='Oren'").get(b.id) as any);
+ expect(oren.body).toBe('A ferryman.\n\n## Wound\n\nHe left his brother behind.\n\n## Flaw\n\nHe never asks for help.\n\n');
+ await act('undo-people');expect(count(b.id)).toBe(before);expect(linksOf(b.id)).toEqual([]);
+ await act('keep-people');expect(linksOf(b.id)).toHaveLength(5);
+ // A card they have worked on since is never taken away, and neither is anything with it.
+ const sabe=(db.prepare("SELECT * FROM cards WHERE novel_id=? AND title='Sabe'").get(b.id) as any);
+ await json('PATCH','cards/'+sabe.id,{body:'My own words.',baseRev:sabe.rev});
+ expect((await b.act({action:'undo-people',id:slip.id})).status).toBe(409);expect(count(b.id)).toBe(before+4);expect(linksOf(b.id)).toHaveLength(5);
+});
+it('saves only what is ticked',async()=>{
+ answers['thinking out loud. Decide']=()=>({kind:'people'});answers['telling you about the people']=()=>family;
+ const b=await book(),s=await b.think(told),id=s.slips[0].id,tick=(where:object)=>b.act({action:'tick',id,off:true,...where});
+ await tick({person:3});await tick({person:0,part:2});await tick({bond:3});
+ expect((await b.act({action:'tick',id,off:true,person:9})).status).toBe(400);
+ expect((await b.act({action:'keep-people',id})).status).toBe(200);
+ expect(linksOf(b.id)).toEqual(['Oren husband of Sabe','Oren father of Little Tuck']);
+ expect((db.prepare("SELECT body FROM cards WHERE novel_id=? AND title='Oren'").get(b.id) as any).body).not.toContain('Flaw');
+ expect(db.prepare("SELECT 1 FROM cards WHERE novel_id=? AND title='Wren'").get(b.id)).toBeUndefined();
+});
+it('adds a wound to a card that is there, links to it by first name, and puts it back',async()=>{
+ answers['thinking out loud. Decide']=()=>({kind:'people'});
+ const more=(wound:string,quote:string)=>({people:[{name:'Tam',card:null,parts:[{heading:'Wound',text:wound,quote}]}],links:[{from:'Tam',label:'brother of',to:'Ines',quote:'Ines is his sister'}]});
+ answers['telling you about the people']=()=>more('He left his brother.','left his brother');
+ const b=await book();let s=await b.think('Tam’s wound is that he left his brother. Ines is his sister.');
+ expect(s.slips[0].people).toMatchObject([{name:'Tam Marrow',card:b.tam.id},{name:'Ines'}]);expect(asked.at(-1)!.content).toContain('owes money on the mainland');
+ // Asking for a change replaces what was waiting, and what they said stays marked as theirs.
+ answers['telling you about the people']=()=>more('He left his brother.','');
+ s=await b.think('Keep that, and call it settled.',s.slips[0].id);expect(s.slips).toHaveLength(1);expect(s.slips[0].people[0].parts[0].yours).toBe(true);
+ const body=async()=>(await json('GET','cards/'+b.tam.id)).body.card.body,was=await body();
+ await b.act({action:'keep-people',id:s.slips[0].id});expect(await body()).toBe('Tam owes money on the mainland.\n\n## Wound\n\nHe left his brother.\n\n');
+ s=await b.think('Tam left his brother.');expect(s.reply).toContain('in your book already');
+ const kept=s.slips.find((x:any)=>x.status==='kept');await b.act({action:'undo-people',id:kept.id});expect(await body()).toBe(was);
+});
+it('counts each tool, and says which one made an AI call',async()=>{
+ db.prepare('DELETE FROM tool_uses').run();db.prepare('DELETE FROM llm_requests').run();
+ const {createProvider}=await import('../src/lib/server/ai/providers');
+ ai.setProviderFactory(createProvider);
+ vi.stubGlobal('fetch',async(_:string,o:any)=>{const system=JSON.parse(o.body).messages[0].content,out=Object.entries(answers).find(([k])=>system.includes(k))![1]('');return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(out)},finish_reason:'stop'}],usage:{prompt_tokens:5,completion_tokens:2}})+'\n\n')});
+ const b=await book(),s=await b.think('Why?');await b.act({action:'drop',id:s.slips[0].id});expect((await b.act({action:'drop',id:'nothing'})).status).toBe(404);
+ const uses=Object.fromEntries((await json('GET','settings/tools?days=7')).body.map((u:any)=>[u.tool,u]));
+ expect(uses['night.think']).toMatchObject({uses:1,calls:1});expect(uses['night.ideas']).toMatchObject({uses:1,calls:1,unpriced:1});expect(uses['night.drop']).toMatchObject({uses:1,calls:0});expect(uses['board.beats']).toMatchObject({uses:0,last:null});
+ expect((await json('GET','settings/requests')).body.map((r:any)=>r.tool).sort()).toEqual(['night.ideas','night.think']);
+});
+
 const googleReply=(grounded=true)=>({candidates:[{finishReason:'STOP',content:{parts:[{text:'Hmm.',thought:true},{text:'It’s true. Dull, though.'}]},
  ...(grounded?{groundingMetadata:{searchEntryPoint:{renderedContent:'<p>try this</p>'},groundingChunks:[{web:{uri:'https://example.com/a',title:'A'}},{web:{uri:'javascript:alert(1)',title:'bad'}}],
   groundingSupports:[{segment:{endIndex:Buffer.byteLength('It’s true')},groundingChunkIndices:[0,1]}]}}:{})}],usageMetadata:{promptTokenCount:9,candidatesTokenCount:5}});

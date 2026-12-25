@@ -22,7 +22,7 @@
  {/each}
 </div>
 <p>Light and dark palettes are saved separately in this browser. System follows your device.</p>
-<label class="quiet"><input type="checkbox" checked={$quietDesk} on:change={e => setQuietDesk(e.currentTarget.checked)}/> Quiet desk. Turn off weather and motion at the living desk.</label>
+<label class="quiet"><input type="checkbox" checked={$quietDesk} on:change={e => setQuietDesk(e.currentTarget.checked)}/> Quiet background. Turn off weather and motion while you write.</label>
 
 <style>
  .quiet{display:flex;gap:9px;align-items:center;margin-top:14px;min-height:32px}

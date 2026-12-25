@@ -9,6 +9,7 @@ import {getPrompt} from '../ai/prompts';
 import {draftOutput} from '../ai/providers';
 import {getConfig} from '../ai/settings';
 import {scenePlots} from './plots';
+import {useIfDone} from '../usage';
 import {applyEdits} from './steer';
 import {tableAt,type Kit} from './table';
 
@@ -128,7 +129,7 @@ function keep(novel:string,batch:string){return db.transaction(()=>{
  for(const s of set){
   const now=current(novel,s.target!,s.body);
   if(!now||now.text!==s.before)throw new CoreError(409,'“'+s.title+'” has changed since this was prepared, so nothing was kept. Set it aside, or run this again.');
-  if(s.after!==s.before)write(novel,s.target!,s.body,s.after!,now.rev,'Changed with the stack');
+  if(s.after!==s.before)write(novel,s.target!,s.body,s.after!,now.rev,'Changed through the whole book');
   mark(s.id,'kept');
  }
  return {ok:true};
@@ -139,7 +140,7 @@ function undo(novel:string,batch:string){return db.transaction(()=>{
  for(const s of set){
   const now=current(novel,s.target!,s.body);
   if(!now||now.text!==s.after)throw new CoreError(409,'You have changed “'+s.title+'” since keeping this. Nothing was undone, so your words are safe.');
-  if(s.after!==s.before)write(novel,s.target!,s.body,s.before!,now.rev,'Undid a change from the stack','restore');
+  if(s.after!==s.before)write(novel,s.target!,s.body,s.before!,now.rev,'Undid a change made through the whole book','restore');
   mark(s.id,'slip');
  }
  return {ok:true};
@@ -154,6 +155,9 @@ function earlier(novel:string,scene:string,version:string){
 export function stackAction(novel:string,input:unknown){
  getNovel(novel);
  const op=action.parse(input);
+ return useIfDone('stack.'+op.action,()=>act(novel,op));
+}
+function act(novel:string,op:z.infer<typeof action>){
  switch(op.action){
   case 'check':case 'carry':{const result=begin(novel,op.text,kit=>look(kit,op.text,op.action==='carry'));say(novel,'user',op.text);return result}
   case 'voice':{

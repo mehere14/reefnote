@@ -1,3 +1,5 @@
+import {toolNow} from '../usage';
+import {estimateGeminiCost} from './providers/gemini-cost';
 import {ulid} from 'ulid';
 import db from '../db';
 import type {WebAnswer} from '../../desk';
@@ -55,6 +57,8 @@ export async function searchGoogle(c:Config,question:string,signal:AbortSignal):
   status='done';
   return webAnswer(candidate);
  }finally{
-  db.prepare('INSERT INTO llm_requests(id,provider,model,started_at,latency_ms,tokens_in,tokens_out,status) VALUES(?,?,?,?,?,?,?,?)').run(ulid(),'google',c.modelWrite,started,Date.now()-started,usage?.promptTokenCount??null,usage?.candidatesTokenCount??null,signal.aborted?'stopped':status);
+  // Google does not charge for the pages it reads, so only the question and the answer are priced. Its search fee is not included.
+  const cost=usage&&estimateGeminiCost(c.modelWrite,started,{promptTokenCount:usage.promptTokenCount,cachedContentTokenCount:usage.cachedContentTokenCount,candidatesTokenCount:usage.candidatesTokenCount,thoughtsTokenCount:usage.thoughtsTokenCount});
+  db.prepare('INSERT INTO llm_requests(id,provider,model,started_at,latency_ms,tokens_in,tokens_out,status,input_cost_usd,output_cost_usd,tool) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(ulid(),'google',c.modelWrite,started,Date.now()-started,usage?.promptTokenCount??null,usage?.candidatesTokenCount??null,signal.aborted?'stopped':status,cost?.inputUsd??null,cost?.outputUsd??null,toolNow());
  }
 }
