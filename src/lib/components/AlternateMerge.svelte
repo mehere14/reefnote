@@ -6,7 +6,7 @@
  export let busy=false;
  export let onmerged:(alternate:any)=>void;
  let list:any[]|null=null,selected:string[]=[],choice:Record<string,string>={},own:Record<string,string>={},preview:any=null,error='';
- const names:Record<string,string>={notes:'Notes',prose:'Prose',card:'New card',link:'New relationship',new_plot:'New plot',premise:'Plot',start:'Plot',end:'Plot',point:'Turning point'};
+ const names:Record<string,string>={notes:'Notes',prose:'Prose',card:'New card',link:'New link/relationship',new_plot:'New plot',premise:'Plot',start:'Plot',end:'Plot',point:'Turning point'};
  $: open=(list||[]).filter(d=>d.state==='ready'||d.state==='changed');
  $: rest=(list||[]).filter(d=>d.state==='same'||d.state==='blocked');
  $: unsettled=open.filter(d=>selected.includes(d.key)&&d.state==='changed'&&!choice[d.key]);

@@ -20,7 +20,7 @@
  $: dirty=!!item&&draft!==saved;
  $: marked=alternate?[...alternate.cards.filter((c:any)=>c.mark),...alternate.cards.filter((c:any)=>!c.mark)]:[];
  const date=(at:number)=>new Date(at).toLocaleDateString(undefined,{day:'numeric',month:'long'});
- const kinds:Record<string,string>={edit:'Change',card:'New card',link:'New relationship',new_plot:'New plot',plot:'Plot',point:'Turning point'};
+ const kinds:Record<string,string>={edit:'Change',card:'New card',link:'New link/relationship',new_plot:'New plot',plot:'Plot',point:'Turning point'};
  const parts:Record<string,string>={notes:'notes',prose:'prose',premise:'premise',start:'beginning',end:'ending'};
  async function run(work:()=>Promise<void>){
   if(busy)return false;
@@ -141,7 +141,7 @@
  {#each alternate.plots as p (p.id)}<h4>{p.title}{p.mark?' · '+p.mark:''}</h4>
  <p class="plain">{p.premise}</p>{#if p.start}<p><small>Begins</small> {p.start}</p>{/if}
  {#if p.points.length}<ol>{#each p.points as x}<li>{x}</li>{/each}</ol>{/if}{#if p.end}<p><small>Ends</small> {p.end}</p>{/if}{/each}
- {#if alternate.newLinks.length}<h4>New relationships</h4><ul>{#each alternate.newLinks as l}<li>{l.from} → {l.label} → {l.to}</li>{/each}</ul>{/if}
+ {#if alternate.newLinks.length}<h4>New links/relationships</h4><ul>{#each alternate.newLinks as l}<li>{l.from} → {l.label} → {l.to}</li>{/each}</ul>{/if}
  </details>
  <div class="row"><button disabled={held} on:click={leave}>All alternates</button>
  <button disabled={held} on:click={()=>send(alternate.archived?'reopen':'archive')}>{alternate.archived?'Reopen':'Set aside'}</button></div>

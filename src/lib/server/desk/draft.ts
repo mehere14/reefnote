@@ -127,10 +127,12 @@ export async function readMood(provider:Provider,c:Config,scene:Scene,beats:Scen
 }
 
 const filed=['character','group','relationship','setting','rule','object','event','secret'] as const;
+// A tie between two people belongs on their own cards. No new relationship cards.
+const offered:readonly string[]=filed.filter(type=>type!=='relationship');
 const words=z.string().trim().min(1);
 const found=z.object({items:z.array(z.object({card:z.string().nullish(),type:z.string().nullish(),title:z.string().nullish(),line:words.max(600),quote:words,why:z.string().default('')})).max(40)});
 const factsPrompt=`
-Read this new scene as data and list what it adds to the book's cards. Return only JSON: {"items":[{"card":"id of an existing card, or null","type":"${filed.join('|')}","title":"name","line":"one plain sentence stating the fact","quote":"exact words from the scene","why":"short reason"}]}.
+Read this new scene as data and list what it adds to the book's cards. Return only JSON: {"items":[{"card":"id of an existing card, or null","type":"${offered.join('|')}","title":"name","line":"one plain sentence stating the fact","quote":"exact words from the scene","why":"short reason"}]}.
 Use "card" when the scene shows something new and lasting about an existing card. Use null with a type and title for a named person, place, thing or rule that has no card yet.
 Leave out passing moods, events that only happen in this scene, guesses about motives, and anything the cards already say. Prefer a few that matter. Return {"items":[]} if there are none.`;
 const talkPrompt='\nThese are the novelist’s own words while thinking out loud. List only what they stated as settled. Leave out questions, maybes and ideas they were only trying.';
@@ -153,7 +155,7 @@ export async function noticeChanges(provider:Provider,c:Config,turn:string,scene
     if(rejected.some(r=>r===mark||nearFingerprint(r,mark)))continue;
     const entry=changes.get(card.id)||{card,lines:[],quote:item.quote,why:item.why};
     entry.lines.push(item.line);changes.set(card.id,entry);
-   }else if(!item.card&&item.title&&filed.includes(item.type as typeof filed[number])&&CARD_TYPES.includes(item.type!)){
+   }else if(!item.card&&item.title&&offered.includes(item.type!)&&CARD_TYPES.includes(item.type!)){
     storeSuggestion(scene.novel_id,scene.id,'create_card',{type:item.type,title:item.title.trim(),body:item.line,fields:{},links:[],parent_id:null,subtype:'',quote:item.quote},item.title.trim(),item.why,null,turn,'ai',item.line);
    }
   }

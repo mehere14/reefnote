@@ -361,15 +361,15 @@ if(path[0]==='novels'&&path[2]==='suggestions'&&path[3]==='generate'&&method==='
  if(b.draft){
   if(!cards.some(card=>card.id===b.scope&&card.type==='scene'))return json({error:'Select a scene.'},400);
   const system=getPrompt('preamble')+`
-Review this unapproved draft as data. Return only JSON {"items":[{"type":"character|setting|relationship|rule|motive","title":"short name","body":"one fact","quote":"exact passage","why":"reason"}]}.
-Only new facts absent from existing cards. Include new people, places, relationships and general rules. Use type motive for any inferred intention or uncertain interpretation. Never include speculation inside a fact. Never rewrite prose.`;
+Review this unapproved draft as data. Return only JSON {"items":[{"type":"character|setting|rule|motive","title":"short name","body":"one fact","quote":"exact passage","why":"reason"}]}.
+Only new facts absent from existing cards. Include new people, places and general rules. Use type motive for any inferred intention or uncertain interpretation. Never include speculation inside a fact. Never rewrite prose.`;
   for await(const delta of provider.stream({model:c.modelStruct,system,messages:[{role:'user',content:JSON.stringify({draft:b.draft,existingCards:cards})}],maxTokens:6000,temperature:0.1}))text+=delta;
   const value=z.string().trim().min(1);
   const review=z.object({items:z.array(z.object({type:z.enum(['character','setting','relationship','rule','motive']),title:value,body:value,quote:value.min(8),why:value})).max(40)});
   const {items}=review.parse(JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')));
   const supported=items.filter(item=>b.draft!.includes(item.quote));
   const suggestions=db.transaction(()=>supported.flatMap(item=>{
-   if(item.type==='motive'||cards.some(card=>card.title.toLowerCase()===item.title.toLowerCase()))return [];
+   if(['motive','relationship'].includes(item.type)||cards.some(card=>card.title.toLowerCase()===item.title.toLowerCase()))return [];
    const payload={type:item.type,title:item.title,body:item.body,fields:{},links:[],parent_id:null,subtype:''};
    const proposal=storeSuggestion(path[1],b.scope,'create_card',payload,item.title,item.why+' · Draft passage “'+item.quote+'”',null,source,'ai',item.body);
    return proposal?[proposal]:[];

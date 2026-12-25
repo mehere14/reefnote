@@ -43,7 +43,7 @@ The premise and everything the author kept in this alternate are true here, even
 Answer the author's request in "reply". Follow the premise into behavior, relationships, plot and scenes. Be specific and leave real choices to the author.
 In "changes", offer only changes that follow from the request, each with a short "why". Return an empty list when none are needed. Use the references in brackets, such as C1 or P1. Give anything new its own "ref", such as N1, and use that to refer to it.
 - {"kind":"edit","target":"C1","part":"notes" or "prose","find":exact current wording that appears once, or "" to add at the end,"text":the new wording}. Only scenes have prose. Write prose in the author's style.
-- {"kind":"card","ref":"N1","type":one of ${cardTypes.join(', ')},"title","text", and "target": the chapter when it is a scene}
+- {"kind":"card","ref":"N1","type":one of ${cardTypes.filter(t=>t!=='relationship').join(', ')},"title","text", and "target": the chapter when it is a scene}
 - {"kind":"link","from":"C1","label":"relationship","to":"C2"}
 - {"kind":"new_plot","ref":"N2","title","text":the premise}
 - {"kind":"plot","target":"P1","part":"premise", "start" or "end","text":the full new wording}

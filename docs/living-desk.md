@@ -40,6 +40,8 @@ REEFNOTE_BUILD_DIR=.svelte-kit/desk-build node scripts/smoke-desk.mjs
 
 ## The night table
 
+Ties between cards are links, shown as **Links/relationships**. Nothing offers a new relationship card any more. One made before still opens, and the Co-writer still reads it.
+
 `/n/<novel>/night` is for thinking before there is a scene. It is in the book menu and Views, and on the desk's own bar.
 
 - **Slips** (ideas, names, answers, checks) are `suggestions` rows with status `slip` and a fingerprint starting `slip:`. No review screen can accept that status, so what lies on the table never changes the book. Joined, set-aside and used slips keep their rows, so each step can be undone.
