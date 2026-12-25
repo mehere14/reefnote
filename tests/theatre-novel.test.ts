@@ -368,7 +368,8 @@ replay('DT-20 • draft evidence and provisional motives',async()=>{
   {...item,type:'relationship',title:'Mara and the pilots'}, {...item,type:'rule',title:'Dawn',quote:'No pilot may enter at dawn.'},
   {...item,type:'motive',body:'Perhaps fear'}, {...item,type:'rule',title:'False',quote:'Missing quote'}]}),{});
  const {body}=await json('POST',base+'/theatre-actions',{action:'suggest',branch:'main',scope:scene,draft,linksOnly:false,instruction:''});
- expect(body.suggestions).toHaveLength(4);
+ // A tie between people is a link, so no relationship card is offered.
+ expect(body.suggestions.map((s:any)=>s.payload.type)).toEqual(['character','setting','rule']);
  expect(body.suggestions.every((s:any)=>s.action==='create_card'&&s.status==='pending'&&s.why.includes('Draft passage'))).toBe(true);
  expect(body.interpretations[0].body).toBe('Perhaps fear');
  expect(db.prepare("SELECT count(*) FROM cards WHERE title='Mara'").pluck().get()).toBe(0);

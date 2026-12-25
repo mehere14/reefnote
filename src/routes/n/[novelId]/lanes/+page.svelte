@@ -45,7 +45,7 @@
  let laneChoice='',newLaneType='character',newLaneTitle='',newLaneBody='',addMode:'existing'|'new'='existing';
  let quick:{lane:string;slot?:number;between?:[number|null,number|null];region?:'backstory'|'present';scene?:string}|null=null;
  let draftTitle='',draftBody='',draftLabel='',draftFor='';
- const NEW_TYPES=['plot','character','group','setting','object','question','secret','theme','event','rule','arc','relationship'];
+ const NEW_TYPES=['plot','character','group','setting','object','question','secret','theme','event','rule','arc'];
  const TYPE_NAMES:Record<string,string>={plot:'Plots',character:'Characters',group:'Groups',relationship:'Relationships',arc:'Arcs',setting:'Settings',rule:'Rules',object:'Objects',event:'Events',secret:'Secrets',theme:'Themes',question:'Questions',premise:'Premise',outline:'Outline'};
 
  $: novelId=$page.params.novelId as string;

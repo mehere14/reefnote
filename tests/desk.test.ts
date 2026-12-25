@@ -121,6 +121,7 @@ it('offers new and changed cards that quote the scene, keeps them on request and
  facts={items:[
   {card:b.ines.id,line:'Ines counts everything twice.',quote:'Ines counted it twice.',why:'Habit'},
   {card:null,type:'object',title:'The ninth bell',line:'A bell nobody hung.',quote:'The ninth bell rang.',why:'New'},
+  {card:null,type:'relationship',title:'Ines and the bell',line:'She answers to it.',quote:'The ninth bell rang.',why:'Tie'},
   {card:null,type:'character',title:'Ghost',line:'Made up.',quote:'words that are not there',why:''}]};
  await b.act({action:'write',scene:b.scene.id});
  const {changes}=await b.finish();

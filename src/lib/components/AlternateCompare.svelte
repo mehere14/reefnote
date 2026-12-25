@@ -5,7 +5,7 @@
  export let alternate:any;
  export let others:{id:string;title:string}[];
  let other='',found:any=null,contrast:any=null,busy=false,error='';
- const names:Record<string,string>={notes:'Notes',prose:'Prose',card:'Card',link:'Relationship',new_plot:'Plot',premise:'Plot',start:'Plot',end:'Plot',point:'Turning point'};
+ const names:Record<string,string>={notes:'Notes',prose:'Prose',card:'Card',link:'Link/relationship',new_plot:'Plot',premise:'Plot',start:'Plot',end:'Plot',point:'Turning point'};
  async function run(work:()=>Promise<void>){
   if(busy)return;
   busy=true;error='';

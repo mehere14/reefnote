@@ -876,7 +876,7 @@
  {/if}
  <details><summary>Search the novel</summary>
  <p>Type “Search everything for …” to include archived chats, decisions, earlier versions and prose. Type “Search chats for …”, “Search cards for …” or “Search versions for …” in the conversation.</p>
- {#if scene}<button on:click={()=>run(()=>investigate('relationships',scene))}>Show links</button>
+ {#if scene}<button on:click={()=>run(()=>investigate('relationships',scene))}>Show links/relationships</button>
  <button on:click={()=>run(()=>ask('Check continuity for this scene.'))}>Check continuity</button>{/if}</details>
  <button on:click={()=>linkEditor=!linkEditor}>{linkEditor?'Close links':'Link cards'}</button>
  {#if history.length&&!quiet&&!brief}<button on:click={()=>run(()=>propose('',true))}>Suggest links</button>{/if}
