@@ -5,7 +5,7 @@
  import {api} from '$lib/api';
  import {deskBars} from '$lib/desk-bars';
  import {quietDesk} from '$lib/appearance';
- import type {DeskChange,Slip} from '$lib/desk';
+ import type {Bond,DeskChange,Person,Slip} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
  import {places} from '$lib/places';
@@ -19,13 +19,18 @@
  let state:State|undefined,said='',busy='',problem='',status='',about='',joining='',over='',carding='',naming='',whose='',calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined,box:HTMLTextAreaElement|undefined;
  $: ideas=(state?.slips.filter(s=>s.kind==='idea')||[]).reverse();
  // Whatever came last sits nearest the question.
- $: groups=(['ideas','names','rest'] as const).slice().sort((a,b)=>latest(state,b)-latest(state,a));
+ $: groups=(['people','ideas','names','rest'] as const).slice().sort((a,b)=>latest(state,b)-latest(state,a));
  $: names=state?.slips.filter(s=>s.kind==='name')||[];
+ $: told=(state?.slips.filter(s=>s.kind==='people')||[]).slice().reverse();
  $: rest=(state?.slips.filter(s=>['answer','search'].includes(s.kind)||s.kind==='fact'&&!ideas.some(i=>i.id===s.about))||[]).slice().reverse();
  $: hanging=(id:string)=>state?.slips.filter(s=>s.kind==='fact'&&s.about===id)||[];
- $: aboutSlip=ideas.find(i=>i.id===about);
+ $: aboutSlip=[...ideas,...told].find(i=>i.id===about);
+ // A link needs both its people. One whose new person is left out goes with them.
+ const lost=(s:Slip,b:Bond)=>[[b.from,b.fromCard],[b.to,b.toCard]].some(([name,card])=>!card&&!s.people?.some(p=>p.name===name&&!p.off));
+ const include=(id:string,where:object,on:boolean)=>act({action:'tick',id,off:!on,...where});
+ const madeCard=(s:Slip,p:Person)=>p.card||s.saved?.cards.find(c=>c.title===p.name)?.id;
  $: heading=state?.working?.said||state?.question||(state?.empty?'What is it about?':'What are you turning over?');
- const latest=(data:State|undefined,group:string)=>data?.slips.findLastIndex(s=>group==='ideas'?s.kind==='idea':group==='names'?s.kind==='name':!['idea','name'].includes(s.kind)&&!(s.kind==='fact'&&data.slips.some(i=>i.id===s.about&&i.kind==='idea')))??-1;
+ const latest=(data:State|undefined,group:string)=>data?.slips.findLastIndex(s=>group==='ideas'?s.kind==='idea':group==='names'?s.kind==='name':group==='people'?s.kind==='people':!['idea','name','people'].includes(s.kind)&&!(s.kind==='fact'&&data.slips.some(i=>i.id===s.about&&i.kind==='idea')))??-1;
  const label=(type:string)=>({style:'Voice',object:'Object',setting:'Place'} as Record<string,string>)[type]||type[0].toUpperCase()+type.slice(1);
 
  async function load(){
@@ -54,13 +59,13 @@
  function pick(id:string){if(joining)join(joining,joining===id?'':id);else joining=id}
  async function talkAbout(id:string){about=about===id?'':id;await tick();if(about)box?.focus()}
  const newChat=()=>run('Writing a page of notes from this chat…',async()=>{const r=await api(path+'/desk','POST',{action:'new-chat',scene:'night'});status=r.notes?'New chat. It starts from a page of notes, and your ideas are set aside below.':r.problem||'This chat is already fresh.'});
+ said=unsent(novel,'night');
+ $: keepUnsent(novel,'night',said);
  onMount(()=>{
   const motion=matchMedia('(prefers-reduced-motion:reduce)'),fit=()=>{calm=motion.matches};fit();motion.addEventListener('change',fit);
   void load().catch(e=>{problem=e.message});
   return()=>motion.removeEventListener('change',fit);
  });
- said=unsent(novel,'night');
- $: keepUnsent(novel,'night',said);
  onDestroy(()=>{dead=true;clearTimeout(timer)});
 </script>
 
@@ -91,6 +96,16 @@
    <div class="row">{#if s.chosen}<span>In use.</span><button disabled={!!busy} on:click={()=>act({action:'unname',id:s.id},'Undone.')}>Undo</button>{:else}<button aria-expanded={naming===s.id} aria-label="Use {s.title}" on:click={()=>{naming=naming===s.id?'':s.id;whose=''}}>Use it</button><button disabled={!!busy} aria-label="Set aside {s.title}" on:click={()=>act({action:'drop',id:s.id})}>Set aside</button>{/if}</div>
    {#if naming===s.id}<label>Whose name is it? <select bind:value={whose}><option value="">Choose a card</option>{#each state?.cards||[] as c}<option value={c.id}>{c.title} ({label(c.type).toLowerCase()})</option>{/each}</select></label><button class="yes" disabled={!whose||!!busy} on:click={()=>{naming='';void act({action:'name',id:s.id,card:whose},'“'+s.title+'” is on the card. The old name is still in scenes you have written.')}}>Rename the card</button>{/if}
   </article>{/each}</div>{/if}
+  {:else if group==='people'}{#each told as s (s.id)}{@const kept=s.status==='kept'}<article class="slip wide people in" class:pencil={!kept} class:used={kept} class:on={about===s.id}>
+   <h2>{s.title}</h2><small>{kept?'In your book':'Not in your book yet. Untick anything that is wrong.'}</small>
+   {#each s.people||[] as p,i}{#if !kept||!p.off}<section class:off={p.off} aria-label={p.name}>
+    <h3>{#if kept}{#if madeCard(s,p)}<a href="/n/{novel}/characters/{madeCard(s,p)}">{p.name}</a>{:else}{p.name}{/if}{:else}<label class="tick"><input type="checkbox" checked={!p.off} disabled={!!busy} aria-label="Include {p.name}" on:change={e=>include(s.id,{person:i},e.currentTarget.checked)}/><span>{p.name}</span></label>{/if} <small>{p.card?'Added to the card you have':'New '+p.type}</small></h3>
+    {#if !p.off}{#each p.parts as x,j}{#if !kept||!x.off}<div class="part-line" class:off={x.off}>{#if kept}<b>{x.heading||'Summary'}</b>{:else}<label class="tick"><input type="checkbox" checked={!x.off} disabled={!!busy} aria-label="Include {x.heading||'Summary'} for {p.name}" on:change={e=>include(s.id,{person:i,part:j},e.currentTarget.checked)}/><b>{x.heading||'Summary'}</b></label>{/if}{#if !x.yours&&!kept}<em>My suggestion</em>{/if}<Markdown text={x.text}/></div>{/if}{:else}<p class="quiet">Only the name so far.</p>{/each}{/if}
+   </section>{/if}{/each}
+   {#if s.bonds?.length}<section aria-label="Links and relationships"><h3>Links/relationships</h3><ul class="bonds">{#each s.bonds as b,i}{#if !kept||!b.off&&!lost(s,b)}<li class:off={b.off||lost(s,b)}>{#if kept}{b.from} <i>{b.label}</i> {b.to}{:else}<label class="tick"><input type="checkbox" checked={!b.off&&!lost(s,b)} disabled={!!busy||lost(s,b)} on:change={e=>include(s.id,{bond:i},e.currentTarget.checked)}/><span>{b.from} <i>{b.label}</i> {b.to}</span></label>{/if}{#if !b.yours&&!kept}<em>I worked this out. Check it.</em>{/if}</li>{/if}{/each}</ul></section>{/if}
+   {#if s.already?.length&&!kept}<p class="quiet">Already linked: {s.already.join('; ')}.</p>{/if}
+   <div class="row">{#if kept}<button disabled={!!busy} aria-label="Undo {s.title}" on:click={()=>act({action:'undo-people',id:s.id},'Undone. It is back in pencil.')}>Undo</button>{:else}<button class="yes" disabled={!!busy||!!state?.working} aria-label="Keep {s.title}" on:click={()=>act({action:'keep-people',id:s.id},'In your book.')}>Keep what is ticked</button><button aria-pressed={about===s.id} aria-label="Change {s.title}" on:click={()=>talkAbout(s.id)}>Change it</button><button disabled={!!busy} aria-label="Set aside {s.title}" on:click={()=>act({action:'drop',id:s.id},'Set aside. It is at the bottom if you want it back.')}>Set aside</button>{/if}</div>
+  </article>{/each}
   {:else}{#each rest as s (s.id)}<article class="slip wide in">
    {#if s.kind==='search'}<h2>Look this up?</h2><p>{s.body}</p><small>Only this question is sent{state?.web?' to '+state.web:''}. Nothing from your book goes with it.</small><div class="row"><button class="yes" disabled={!!busy||!!state?.working||!state?.web} on:click={()=>act({action:'search',id:s.id})}>Search</button><button disabled={!!busy} on:click={()=>act({action:'drop',id:s.id})}>Leave it</button></div>
    {:else}<h2>{s.title}</h2>{#if s.body}<p>{s.body}</p>{/if}
@@ -105,7 +120,7 @@
   </article>{/each}</div>{/if}
   {#if state?.question}<button class="quiet-link" disabled={!!busy||!!state.working} on:click={()=>act({action:'file'})}>File what we decided</button>{/if}
   {#if state?.notes}<details><summary>Notes from the last chat</summary><div class="paper"><Markdown text={state.notes}/></div></details>{/if}
-  {#if state?.aside.length}<details><summary>Set aside ({state.aside.length})</summary><ul class="aside">{#each state.aside as s}<li><b>{s.title}</b> {s.body} <button disabled={!!busy} aria-label="Bring back {s.title}" on:click={()=>act({action:'restore',id:s.id},'Back on the table.')}>Bring it back</button></li>{/each}</ul></details>{/if}
+  {#if state?.aside.length}<details><summary>Set aside ({state.aside.length})</summary><ul class="aside">{#each state.aside as s}<li><b>{s.title}</b> {s.body} <button disabled={!!busy} aria-label="Bring back {s.title}" on:click={()=>act({action:'restore',id:s.id},'Back with the rest.')}>Bring it back</button></li>{/each}</ul></details>{/if}
  </section>
  <form on:submit|preventDefault={send}>
   <p role="status">{state?.working?.status||busy||status||(state&&!state.ready?'Add an AI provider in Settings to brainstorm here.':'')}</p>
@@ -131,6 +146,7 @@
  .wide{max-width:760px;margin:18px auto 0}.facts{border-left:3px solid var(--desk-gold);padding-left:14px;margin:12px 0}.supports b{color:var(--accent)}.weakens b,.clash{color:var(--pending-ink)!important}
  .row{display:flex;flex-wrap:wrap;gap:4px 6px;margin:8px 0 0 -10px;align-items:center}.row button,.slip>button{min-height:44px;border:0;background:none;border-radius:22px;padding:0 10px;font-weight:600;font-size:15px;color:var(--accent)}.row button[aria-pressed=true],.row button[aria-expanded=true]{background:var(--soft)}.row span{padding-left:10px}
  .row .kind{border:1px solid var(--line)}.row .yes,.slip>.yes{background:var(--accent);color:var(--accent-ink);padding:0 18px}.slip label{display:block;margin:10px 0}.slip select{display:block;width:100%;min-height:44px;margin-top:4px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-s)}
+ .people{margin-bottom:18px}.people section{border-top:1px solid var(--line);padding:10px 0 6px;margin-top:10px}.people h3{font:600 18px/1.4 var(--serif);margin:0;display:flex;flex-wrap:wrap;gap:0 10px;align-items:center}.people .tick{display:inline-flex;gap:10px;align-items:center;min-height:44px;margin:0;cursor:pointer}.people .tick input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--accent)}.people em{font:italic 14px var(--ui);color:var(--pending-ink);margin-left:10px}.people .off{color:var(--dim)}.people .off span{text-decoration:line-through}.part-line :global(p){margin:0 0 6px}.part-line b{font:600 15px var(--ui)}.bonds{list-style:none;padding:0!important}.bonds li{font:17px/1.45 var(--serif);margin:0!important}.people .quiet{color:var(--dim);font:15px var(--ui)}
  .part{font:500 18px var(--ui);color:var(--desk-dim);margin:36px 0 12px}
  .quiet-link{display:block;margin:28px auto 8px;min-height:44px;border:1px solid var(--desk-line);border-radius:22px;background:var(--desk-fill);color:var(--desk-text);padding:0 20px;font-weight:600}
  details{max-width:760px;margin:10px auto 0;border-top:1px solid var(--desk-line)}summary{min-height:44px;line-height:44px;color:var(--desk-dim);font-size:15px}summary:hover{color:var(--desk-text)}.paper{background:var(--paper);color:var(--ink);border-radius:var(--radius);padding:16px 20px}.aside{list-style:none;padding:0}.aside li{padding:8px 0;border-bottom:1px solid var(--desk-line)}.aside button,.aboutline button{border:0;background:none;color:var(--desk-gold);font-weight:600;min-height:36px}

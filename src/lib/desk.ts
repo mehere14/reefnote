@@ -55,6 +55,8 @@ export function nameTies(text:string,cards:{id:string;names:string[]}[]):Tie[]{
 }
 const plain=(text:string)=>text.replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[*_]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
 export const quoted=(text:string,quote:string)=>plain(quote).length>7&&plain(text).includes(plain(quote));
+/** Whether the writer said these words. Shorter than `quoted` allows, since “a cook” is enough to say who someone is. */
+export const inWords=(text:string,quote:string)=>plain(quote).length>2&&plain(text).includes(plain(quote));
 export function quoteTie(text:string,card:string,quote:string):Tie|null{
  for(const [paragraph,body] of paragraphs(text).entries()){
   if(!quoted(body,quote))continue;
@@ -105,14 +107,19 @@ export function changedLines(before:string,after:string){
 }
 
 /** Something on the night table. It is never part of the book until the writer keeps it as a card or a name. */
-export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review'|'found'|'voice'|'change';title:string;body:string;about?:string;from?:string[];
+export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review'|'found'|'voice'|'change'|'people';title:string;body:string;about?:string;from?:string[];
  clash?:string;chosen?:{card:string;was:string};sources?:{card:string;title:string;type:string;quote:string}[];
  facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[];web?:WebAnswer;
  /** A beat in pencil on the board. `lane` is a card, and a chapter that does not exist yet has only a title. */
  lane?:string|null;chapter?:string|null;chapterTitle?:string;scene?:string;/** A scene already in the book that this beat will join. */sceneId?:string;made?:{batch:string;beat:string;scene?:string;chapter?:string;lane?:string};
  notes?:BeatNote[];/** Every beat a review read, as it was worded then. */judged?:string[];
  /** The stack. `found` is every line about one thing. `change` is one scene or card, before and after. `voice` is a rewrite still working down the pile. */
- batch?:string;target?:string;before?:string;after?:string;whole?:boolean;swaps?:Swap[];found?:FoundLine[];decision?:boolean;queue?:string[]};
+ batch?:string;target?:string;before?:string;after?:string;whole?:boolean;swaps?:Swap[];found?:FoundLine[];decision?:boolean;queue?:string[];
+ /** People told at the night table, and the links between them. `saved` is what a Keep made, so Undo can take back that and no more. */
+ people?:Person[];bonds?:Bond[];already?:string[];saved?:{cards:{id:string;title:string;body:string}[];bodies:{id:string;title:string;before:string;after:string}[];links:string[]}};
+/** `card` is set when they are in the book already. A part with no heading is the summary. `yours` means the writer said it. */
+export type Person={name:string;type:'character'|'group';card?:string;off?:boolean;parts:{heading:string;text:string;yours:boolean;off?:boolean}[]};
+export type Bond={from:string;label:string;to:string;fromCard?:string;toCard?:string;yours:boolean;off?:boolean};
 export type Swap={find:string;replace:string;why:string;off?:boolean};
 export type FoundLine={card:string;title:string;type:string;quote:string;says:string;odd:boolean};
 /** Google's answer, shown as given. A part with no source is Google's word alone. */

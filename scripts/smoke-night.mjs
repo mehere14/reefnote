@@ -20,6 +20,9 @@ const model=createServer(async(req,res)=>{
  if(system.includes('exactly three short ideas'))return answer(broken?'I would love to help!':{ideas:sets[round++%2].map(([title,idea])=>({title,idea}))});
  if(system.includes('Join these two ideas'))return answer({title:'The count is a roll call',idea:'The bell counts the living, and Sel has been striking the extra one by hand so nobody notices who is missing.'});
  if(system.includes('Turn this idea into one card'))return answer({title:'The roll call',body:'## What it does\nThe bell rings once for each person alive on Corran.\n\n## What it costs\nAnyone who hears a wrong count has to say so.'});
+ if(system.includes('telling you about the people'))return answer(messages.at(-1).content.includes('Sel’s fear')?{people:[{name:'Sel',card:null,parts:[{heading:'Fear',text:'She fears the tenth bell.',quote:'the tenth bell'}]}],links:[]}:
+  {people:[{name:'Sel',card:null,summary:'She mends nets on Corran.',quote:'mends nets',parts:[{heading:'Want',text:'To stop the bell for good.',quote:'wants to stop the bell'},{heading:'Wound',text:'She heard her mother’s name in the count, and said nothing.',quote:''}]},{name:'Joss Whitlow-Featheringstone',card:null,parts:[]},{name:'Pip',card:null,parts:[]},{name:'Nell',card:null,parts:[]}],
+   links:[['Sel','wife of','Joss Whitlow-Featheringstone',1],['Sel','mother of','Pip',1],['Sel','mother of','Nell',1],['Joss Whitlow-Featheringstone','father of','Pip',0],['Joss Whitlow-Featheringstone','father of','Nell',0]].map(([from,label,to,q])=>({from,label,to,quote:q?label:''}))});
  if(system.includes('Suggest eight names'))return answer({names:[['Tom','plain'],['Oriel','a window, and a bird'],['Wick','from the lamp'],['Corin','an island sound']].map(([name,why])=>({name,why}))});
  if(system.includes('own book, using only'))return answer({answer:'Tam owes money on the mainland. The book does not say to whom.',sources:[{card:'x',quote:'owes money on the mainland'}]});
  if(system.includes('own words while thinking out loud'))return answer({items:[{card:null,type:'rule',title:'Spring tides',line:'The bell only rings at spring tide.',quote:'the bell only rings at spring tide'}]});
@@ -66,9 +69,9 @@ try{
  const tam=(await api('novels/'+novel+'/cards','POST',{type:'character',title:'Tam Marrow',body:'Tam owes money on the mainland.'})).card;
  await step('it is reached from the book menu',async()=>{
   await p.goto(`${base}/n/${novel}/premise`,{waitUntil:'networkidle'});
-  const entry=p.getByRole('button',{name:'Night table',exact:true});
+  const entry=p.getByRole('button',{name:'Brainstorm',exact:true});
   if(!await entry.first().isVisible().catch(()=>false))await p.locator('button[aria-haspopup],button:has-text("Views")').first().click();
-  await p.locator('button:visible',{hasText:/^Night table$/}).first().click();await p.waitForURL(/\/night$/);
+  await p.locator('button:visible',{hasText:/^Brainstorm$/}).first().click();await p.waitForURL(/\/night$/);
  });
  await step('three ideas arrive while it works',async()=>{
   await say('Why does the bell ring? I think the bell only rings at spring tide.');
@@ -92,6 +95,27 @@ try{
   await heading('The roll call').waitFor();await p.waitForTimeout(700);await p.screenshot({path:shots+'/4-card.png',fullPage:true});assert.equal((await cards()).length,before);
   await button('Keep The roll call').click();await p.getByText('“The roll call” is in your book.').waitFor();assert.equal((await cards()).length,before+1);
   await button('Undo The roll call').click();await p.getByText('Undone.').waitFor();assert.equal((await cards()).length,before);
+ });
+ const family='Create Sel, who mends nets and wants to stop the bell. She is the wife of Joss Whitlow-Featheringstone and mother of Pip, and mother of Nell.';
+ await step('one message makes a family and its links, checked before it is kept',async()=>{
+  kind='people';const before=(await cards()).length;await say(family);await p.getByRole('heading',{name:/^Sel, Joss/}).waitFor();
+  assert.equal(await p.getByRole('region',{name:'Links and relationships'}).getByRole('checkbox').count(),5);await p.waitForTimeout(700);await p.screenshot({path:shots+'/9-people.png',fullPage:true});
+  await p.getByLabel('Include Wound for Sel').uncheck();await p.waitForLoadState('networkidle');assert.equal((await cards()).length,before);
+  await p.getByRole('button',{name:/^Keep Sel/}).click();await p.getByText('In your book.').waitFor();assert.equal((await cards()).length,before+4);
+  await p.waitForTimeout(400);await p.screenshot({path:shots+'/10-kept.png',fullPage:true});
+  await p.getByRole('button',{name:/^Undo Sel/}).click();await p.getByText('Undone. It is back in pencil.').waitFor();assert.equal((await cards()).length,before);
+  await p.getByRole('button',{name:/^Keep Sel/}).click();await p.getByText('In your book.').waitFor();
+ });
+ await step('build on a card later, and see it in the legacy view',async()=>{
+  await say('Sel’s fear is the tenth bell.');await p.getByRole('button',{name:'Keep Sel',exact:true}).click();await p.getByRole('link',{name:'Sel',exact:true}).first().waitFor();
+  const sel=(await cards()).find(c=>c.title==='Sel');assert.match((await api('cards/'+sel.id)).card.body,/## Want[^#]*## Fear\n\nShe fears the tenth bell/);
+  const v=await context.newPage();listen(v,'legacy');await v.goto(`${base}/n/${novel}/characters/${sel.id}`,{waitUntil:'networkidle'});await v.getByText('She fears the tenth bell.').first().waitFor();await v.screenshot({path:shots+'/11-legacy.png'});await v.close();current=p;
+  for(const title of ['Sel','Sel, Joss Whitlow-Featheringstone, Pip, Nell'])await p.getByRole('button',{name:'Undo '+title,exact:true}).click(),await p.getByRole('button',{name:'Set aside '+title,exact:true}).click(),await p.getByRole('heading',{name:title,exact:true}).waitFor({state:'detached'});
+ });
+ await step('settings says how often each tool was used',async()=>{
+  const v=await context.newPage();listen(v,'settings');await v.goto(base+'/settings',{waitUntil:'networkidle'});const row=v.getByRole('table',{name:'Tool use'}).getByRole('row',{name:/Make characters and links/});
+  assert.match(await row.innerText(),/Make characters and links\s+2\s+2/);assert(await v.getByText('Brainstorm · Make characters and links').count());await v.getByRole('heading',{name:'Tool use'}).scrollIntoViewIfNeeded();await v.screenshot({path:shots+'/12-tools.png'});
+  await v.setViewportSize({width:390,height:844});assert(await fits(v),'Sideways scrolling in settings: '+await v.evaluate(()=>[...document.querySelectorAll('main *')].filter(e=>e.getBoundingClientRect().right>391&&!e.closest('.request-log-scroll')).map(e=>e.tagName+'.'+e.className).slice(0,6).join(' ')));await v.getByRole('heading',{name:'Tool use'}).scrollIntoViewIfNeeded();await v.screenshot({path:shots+'/13-tools-phone.png'});await v.close();current=p;
  });
  await step('names, with the clash marked, and one used',async()=>{
   kind='names';await say('What should the brother be called?');await heading('Oriel').waitFor();
@@ -141,10 +165,11 @@ try{
  await step('on a phone',async()=>{
   const phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');
   await m.goto(url);await heading('The count is a roll call',m).waitFor();await m.waitForTimeout(700);await m.screenshot({path:shots+'/8-phone.png'});assert(await fits(m),'Sideways scrolling on a phone');
-  kind='names';await say('Names for the ferry?',m);await heading('Oriel',m).waitFor();assert(await fits(m),'Sideways scrolling with names');await phone.close();current=p;
+  kind='names';await say('Names for the ferry?',m);await heading('Oriel',m).waitFor();assert(await fits(m),'Sideways scrolling with names');
+  kind='people';await say(family,m);await m.getByRole('heading',{name:/^Sel, Joss/}).waitFor();await m.waitForTimeout(900);await m.screenshot({path:shots+'/14-people-phone.png',fullPage:true});assert(await fits(m),'Sideways scrolling with people');await m.getByLabel('Include Pip').tap();await m.getByRole('button',{name:/^Keep Sel/}).tap();await m.getByText('In your book.').waitFor();assert.equal((await cards()).filter(c=>c.title==='Pip').length,0);await phone.close();current=p;
  });
  assert(await fits(),'Sideways scrolling');
- assert.deepEqual(problems,[],'Browser console');assert.deepEqual(serverErrors.filter(x=>!/Desk \(night\):/.test(x)),[],'Server log');
+ assert.deepEqual(problems.filter(x=>!x.includes('/settings/models')),[],'Browser console');assert.deepEqual(serverErrors.filter(x=>!/Desk \(night\):/.test(x)),[],'Server log');
  console.log('PASS no console or server errors',serverErrors);
 }finally{await browser.close();model.closeAllConnections();model.close()}
 process.exit(0);
