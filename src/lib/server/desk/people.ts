@@ -128,12 +128,17 @@ export function unsavePeople(novel:string,saved:Saved){return db.transaction(()=
   if(!card||card.body!==after)stop(title);
   updateCard(id,{body:before,baseRev:card.rev},{source:'restore',note:'Undid a change from brainstorming'});
  }
+ removeMade(saved.cards);
+})()}
+/** Take away cards a Keep made, unless the writer has done anything with them since. */
+export function removeMade(cards:Saved['cards']){
+ const stop=(title:string)=>{throw new CoreError(409,'You have changed “'+title+'” since keeping this. Nothing was undone, so your words are safe.')};
  const uses=['SELECT 1 FROM links WHERE from_id=? OR to_id=?','SELECT 1 FROM cards WHERE parent_id=?','SELECT 1 FROM lanes WHERE card_id=?','SELECT 1 FROM element_cards WHERE card_id=?','SELECT 1 FROM turning_point_cards WHERE card_id=?','SELECT 1 FROM plot_cards WHERE card_id=?'].map(sql=>db.prepare(sql));
- for(const {id,title,body} of saved.cards){
+ for(const {id,title,body,subtype} of cards){
   // One they have already deleted needs no undoing.
   if(!db.prepare('SELECT 1 FROM cards WHERE id=?').get(id))continue;
   const card=getCard(id);
-  if(card.title!==title||card.body!==body||card.subtype||card.aliases.length||Object.keys(card.fields).length||uses.some((u,i)=>i?u.get(id):u.get(id,id)))stop(title);
+  if(card.title!==title||card.body!==body||card.subtype!==(subtype||'')||card.aliases.length||Object.keys(card.fields).length||uses.some((u,i)=>i?u.get(id):u.get(id,id)))stop(title);
   deleteCard(id);
  }
-})()}
+}
