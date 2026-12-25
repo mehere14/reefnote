@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {addFact,lineFor,overused,nameTies,namesOf,paragraphs,quoteTie,sentences} from '../src/lib/desk';
+import {addFact,lineFor,overused,ruleDetails,surplus,nameTies,namesOf,paragraphs,quoteTie,sentences} from '../src/lib/desk';
 
 it('splits sentences without losing a character, and keeps emphasis whole',()=>{
  for(const text of ['One. Two! “Three?” she said. Four…','No ending','*He ran. He fell.* Then quiet.','“Stop.” He did.\nNext line.'])
@@ -38,4 +38,9 @@ it('shows who someone is on their card, not a rule about writing them',()=>{
 it('notices a gesture the scene keeps coming back to',()=>{
  expect(overused('Her hand shook. Hands, hands. A handle turned. His hand. One hand.')).toEqual([{word:'hands',count:5}]);
  expect(overused('Her hand shook. The handle turned.')).toEqual([]);
+});
+it('finds the details a rule names, but not its craft words, its bans or what the scene is about',()=>{
+ expect(ruleDetails(['Ines Marrow: Never say what she feels, show it in her hands.','Keep sentences short.','Never use “suddenly”.','Bring in the smell of salt when the harbour is near.'],'Ines Marrow walks to the harbour.')).toEqual(['hands','smell','salt']);
+ expect(ruleDetails(['Show doubt in the eyes.'],'She keeps an eye on the boat.')).toEqual(['doubt']);
+ expect(surplus('Her hand shook. Hands again.','Hands. Rain fell. Her hands stopped.',['hands'])).toEqual([{line:'Her hands stopped.',detail:'hands'}]);
 });

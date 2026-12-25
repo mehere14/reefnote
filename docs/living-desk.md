@@ -94,6 +94,10 @@ Move on a beat also chooses its scene: any scene in the book, or one of its own.
 
 Check it with `node scripts/smoke-stack.mjs`.
 
+## Details named in a rule
+
+Rules are sent with every beat, so “show it in her hands” used to fill a scene with hands. `ruleDetails` in `src/lib/desk.ts` finds the things a rule names, leaving out craft words, whatever the rule forbids, and anything in the scene plan, the request or a card title. From the first beat, the writer is told that these are not things to mention each time. If a scene still goes past `detailLimit` sentences with one, the usual check against the rules rewrites the extra ones, in the same request. Code refuses a rewrite that keeps the detail. Nothing is shown as a warning or a broken rule.
+
 ## Overused gestures
 
 Before each beat after the first, `overused` counts gestures such as hands, eyes and breath in the scene so far, and the writer is told to use the worn ones rarely. This came from two scenes written by a real model, where “show it in her hands” turned up in nearly every paragraph.

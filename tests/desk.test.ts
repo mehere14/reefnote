@@ -303,3 +303,27 @@ it('tells the writer which gestures the scene already leans on',async()=>{
  expect(segments[0]).not.toContain('already leans on');
  expect(segments[1]).toContain('already leans on hands (5 times)');
 });
+it('keeps a detail named in a standing rule from filling a new scene, and says nothing about it',async()=>{
+ const worn:any[]=[];
+ light={"Check new prose against the writer's own rules":(c:any)=>{worn.push(c.worn);return {hits:[],worn:[...(c.worn||[]).map((w:any,i:number)=>({line:w.line,new:i?'Her hands were still.':'The kettle ticked.'})),{line:'Rain fell.',new:'Snow fell.'}]}}};
+ write=prompt=>prompt.includes('covering Boat')?'Rain fell. She closed her hand. Her hands shook.':'Her hands shook on the rail. She hid one hand. He spoke.';
+ const b=await book(),voice=bookVoice(b.novel);
+ await json('PATCH','cards/'+voice.id,{body:voice.body+'\n## Rules from you\n- Never name a feeling, show it in the hands.\n',baseRev:voice.rev});
+ await b.act({action:'write',scene:b.scene.id});const s=await b.finish(),segments=asked.filter(a=>a.prompt.includes('Write only segment')).map(a=>a.prompt);
+ // The first beat is told too, before anything has been repeated.
+ expect(segments[0]).toContain('not from this scene: hands.');expect(segments[0]).not.toContain('already used');
+ expect(segments[1]).toContain('already used: hands');
+ expect(worn).toEqual([undefined,[{line:'Her hands shook.',detail:'hands'}]]);
+ expect(s.draft.text).toBe('Her hands shook on the rail. She hid one hand. He spoke.\n\nRain fell. She closed her hand. The kettle ticked.');
+ expect(s.draft.strikes).toEqual([]);
+});
+it('lets a scene about the detail use it freely, and refuses a rewrite that keeps it',async()=>{
+ const line='Her hands moved.',four='One hand. Two hands. Three hands. '+line;let worn:any;
+ light={"Check new prose against the writer's own rules":(c:any)=>{worn=c.worn;return {hits:[],worn:[{line,new:'Her hands were still.'}]}}};
+ write=()=>four;
+ const b=await book([]),voice=bookVoice(b.novel);
+ await json('PATCH','cards/'+voice.id,{body:voice.body+'\n## Rules from you\n- Show feeling in the hands.\n',baseRev:voice.rev});
+ await b.act({action:'write',scene:b.scene.id});expect((await b.finish()).draft.text).toBe(four);expect(worn).toHaveLength(1);
+ await b.act({action:'write',scene:b.scene.id,text:'Write it again, all about his injured hand.'});await b.finish();
+ expect(worn).toBeUndefined();expect(asked.at(-1)&&asked.filter(a=>a.prompt.includes('injured hand')&&a.prompt.includes('come from the rules'))).toEqual([]);
+});
