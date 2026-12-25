@@ -207,6 +207,13 @@ function unkeep(novel:string,batch:string){return db.transaction(()=>{
  }
  return {ok:true};
 })()}
+/** Pencil in a beat thought of somewhere else in the app. It waits here for a Keep like any other. */
+export function pencilIn(novel:string,beat:{title:string;body:string;kind:string;scene:string}){
+ const joins=inBook(novel,beat.scene),key=ulid();
+ if(!joins)throw new CoreError(409,'That scene is no longer in your book.');
+ db.prepare(`INSERT INTO suggestions(id,novel_id,origin,scope,action,payload,what,why,preview,fingerprint,status,created_at) VALUES(?,?,'ai','${board}','create_card',?,?,'',?,?,'slip',?)`)
+  .run(key,novel,JSON.stringify({kind:'beat',title:beat.title,body:beat.body,lane:null,chapter:joins.chapter||null,sceneId:joins.id,scene:joins.title,beatKind:beat.kind}),beat.title,beat.body.slice(0,600),'slip:'+key,Date.now());
+}
 /** `into` is a scene to join, or `own` for a scene of the beat's own. Without it, a beat keeps the scene it has where it can. */
 function move(novel:string,wanted:string,laneCard:string|null,to:string,into?:string){return db.transaction(()=>{
  const chapter=chapterColumns(novel).find(c=>c.id===to);
