@@ -1,3 +1,4 @@
+import {places} from '../../places';
 import db from '../db';
 import {ulid} from 'ulid';
 import {selectionMarker} from '../../theatre';
@@ -6,7 +7,7 @@ export const storyMessages="(turn_id IS NULL OR turn_id NOT IN (SELECT turn_id F
 export function activeChat(novel:string,scope:string):any {
  return db.prepare('SELECT * FROM chats WHERE novel_id=? AND scope=? AND archived_at IS NULL').get(novel,scope);
 }
-const deskPlaces:Record<string,string>={night:'Night table',board:'Board',stack:'Stack'};
+const deskPlaces:Record<string,string>={night:places.night.name,board:places.board.name,stack:places.stack.name};
 export function newChat(novel:string,scope:string):any {
  return db.transaction(()=>{
   const card=db.prepare('SELECT type,title FROM cards WHERE novel_id=? AND id=?').get(novel,scope) as any;

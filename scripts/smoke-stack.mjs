@@ -58,8 +58,8 @@ const status=(text,page=p)=>page.getByText(text).first().waitFor();
 try{
  await step('with nothing written, it says so, and it is in the book menu',async()=>{
   await p.goto(`${base}/n/${novel}/premise`,{waitUntil:'networkidle'});
-  if(!await p.locator('button:visible',{hasText:/^Stack$/}).count())await p.locator('button[aria-haspopup],button:has-text("Views")').first().click();
-  await p.locator('button:visible',{hasText:/^Stack$/}).first().click();await p.waitForURL(/\/stack$/);await status('There are no written scenes yet.');
+  if(!await p.locator('button:visible',{hasText:/^Across the book$/}).count())await p.locator('button[aria-haspopup],button:has-text("Views")').first().click();
+  await p.locator('button:visible',{hasText:/^Across the book$/}).first().click();await p.waitForURL(/\/stack$/);await status('There are no written scenes yet.');
  });
  const ines=await add('character','Ines Marrow','Ines is 38. She keeps the light.'),chapter=await add('chapter','The count'),lamp=await add('scene','One bell too many','',chapter),slip=await add('scene','The slip','',chapter),water=await add('scene','Under the perch','',chapter);
  const first={lamp:'She was thirty-eight that winter. The lamp burned without a sound.\n\nThe spoons rang once in their jar.',slip:'You are forty and you still cannot tie a knot, said Sel. The rope was wet.',water:'The water went flat over the steeple. Tam stopped rowing.'};
@@ -107,13 +107,32 @@ try{
   const phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');await m.goto(url);await status('except on the slip',m);await m.waitForTimeout(600);assert(await fits(m),'Sideways scrolling on a phone');await m.screenshot({path:shots+'/6-phone.png'});
   await button('Bring back lines',m).tap();await m.getByLabel('Scene',{exact:false}).selectOption(lamp);await m.getByLabel('Earlier version',{exact:false}).selectOption({index:1});await m.getByRole('heading',{name:'Then'}).waitFor();assert(await fits(m),'Sideways scrolling with versions');await phone.close();current=p;
  });
+ await step('change novel from the top right, and lose nothing',async()=>{
+  const other=(await api('novels','POST',{title:'A Second Book With Rather A Long Title'})).novel.id,phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');
+  for(const page of [p,m])for(const at of ['desk','board','night','stack']){
+   await page.goto(`${base}/n/${novel}/${at}`,{waitUntil:'networkidle'});const box=page.locator('form textarea').last(),list=page.getByLabel('Change novel');
+   const r=await list.boundingBox(),w=page.viewportSize().width;assert(r.x+r.width>w-90&&r.y<30,`${at}: not in the corner`);
+   await box.fill('Half a thought');await list.selectOption(other);await page.waitForURL(new RegExp(other+'/'+at));await page.waitForLoadState('networkidle');
+   assert.equal(await list.inputValue(),other);if(at!=='desk')assert.equal(await box.inputValue(),'');assert(await fits(page),'Sideways scrolling');await page.screenshot({path:shots+`/novel-${at}-${page===m?'phone':'computer'}.png`});
+   await list.selectOption(novel);await page.waitForURL(new RegExp(novel+'/'+at));await page.waitForLoadState('networkidle');assert.equal(await box.inputValue(),'Half a thought');await box.fill('');
+  }
+  await phone.close();current=p;
+ });
  await step('every place reaches every other, on a computer and a phone',async()=>{
-  const places={desk:'The page',board:'Board',night:'Night table',stack:'Stack'},phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');
+  const places={desk:'Write',board:'Board',night:'Brainstorm',stack:'Across the book'},phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');
   for(const page of [p,m])for(const from of Object.keys(places)){
    await page.goto(`${base}/n/${novel}/${from}`,{waitUntil:'networkidle'});const nav=page.getByRole('navigation',{name:'Places'});if(page===m)await nav.getByRole('button',{name:'Menu'}).tap();
    assert.equal(await nav.locator('[aria-current=page]').innerText(),places[from]);assert(await fits(page),'Sideways scrolling at '+from);
    for(const [to,name] of Object.entries(places))if(to!==from)assert.equal(await nav.getByRole('link',{name,exact:true}).getAttribute('href'),`/n/${novel}/${to}`);
-   assert(await nav.getByRole('link',{name:'All cards'}).isVisible());await page.screenshot({path:shots+`/nav-${from}-${page===m?'phone':'computer'}.png`});
+   assert(await nav.getByRole('link',{name:'Story bible',exact:true}).isVisible());
+   // Every tab says what it is for, by mouse and by finger, inside the window.
+   for(const name of [...Object.values(places),'Story bible']){
+    const tip=nav.getByRole('button',{name:`What is ${name} for?`,exact:true});if(page===m)await tip.tap();else await tip.hover();
+    const box=await page.getByRole('tooltip').boundingBox(),size=page.viewportSize();assert(box&&box.x>=0&&box.y>=0&&box.x+box.width<=size.width&&box.y+box.height<=size.height,'The text for '+name+' is cut off');
+    if(name==='Board')await page.screenshot({path:shots+`/tip-${from}-${page===m?'phone':'computer'}.png`});
+    if(page===m){await tip.tap();await page.getByRole('tooltip').waitFor({state:'detached'})}
+   }
+   if(page===p){await p.mouse.move(5,400);await p.setViewportSize({width:1010,height:800});assert(await fits(p),'Tabs do not fit at 1010');const corner=await p.getByLabel('Change novel').boundingBox();assert(corner.y<30&&corner.x+corner.width>920,'The novel list left the corner');if(from==='desk')await p.screenshot({path:shots+'/nav-1010.png'});await p.setViewportSize({width:1360,height:860})}await page.screenshot({path:shots+`/nav-${from}-${page===m?'phone':'computer'}.png`});
   }
   await p.goto(`${base}/n/${novel}/desk`,{waitUntil:'networkidle'});await p.getByRole('link',{name:'Board',exact:true}).click();await p.waitForURL(/\/board$/);await phone.close();
  });

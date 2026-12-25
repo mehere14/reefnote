@@ -8,6 +8,8 @@
  import type {DeskChange,Slip} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
+ import {places} from '$lib/places';
+ import {keepUnsent,unsent} from '$lib/unsent';
  import WebFact from '$lib/components/WebFact.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
@@ -57,14 +59,16 @@
   void load().catch(e=>{problem=e.message});
   return()=>motion.removeEventListener('change',fit);
  });
+ said=unsent(novel,'night');
+ $: keepUnsent(novel,'night',said);
  onDestroy(()=>{dead=true;clearTimeout(timer)});
 </script>
 
-<svelte:head><title>Night table · {state?.novel.title||'Reefnote'}</title></svelte:head>
+<svelte:head><title>{places.night.name} · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="night" quiet={calm||$quietDesk}/>
 <main class="desk-page desk-scroll" class:quiet={calm||$quietDesk} use:deskBars>
- <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="night"><button disabled={!state||!!busy||!!state.working} on:click={newChat}>New chat</button></DeskNav></header>
- <section class="table" aria-label="The table" aria-busy={!!state?.working}>
+ <header><DeskNav {novel} at="night" title={state?.novel.title||''}><button disabled={!state||!!busy||!!state.working} on:click={newChat}>New chat</button></DeskNav></header>
+ <section class="table" aria-label="Ideas and answers" aria-busy={!!state?.working}>
   <h1>{heading}</h1>
   {#if state?.reply&&!state.working}<p class="reply">{state.reply}</p>{/if}
   {#if joining}<p class="hint">Choose the idea to join it with, or press Join again to leave it. </p>{/if}
@@ -104,7 +108,7 @@
   {#if state?.aside.length}<details><summary>Set aside ({state.aside.length})</summary><ul class="aside">{#each state.aside as s}<li><b>{s.title}</b> {s.body} <button disabled={!!busy} aria-label="Bring back {s.title}" on:click={()=>act({action:'restore',id:s.id},'Back on the table.')}>Bring it back</button></li>{/each}</ul></details>{/if}
  </section>
  <form on:submit|preventDefault={send}>
-  <p role="status">{state?.working?.status||busy||status||(state&&!state.ready?'Add an AI provider in Settings to use the night table.':'')}</p>
+  <p role="status">{state?.working?.status||busy||status||(state&&!state.ready?'Add an AI provider in Settings to brainstorm here.':'')}</p>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   {#if aboutSlip}<p class="aboutline">About “{aboutSlip.title}” <button type="button" on:click={()=>about=''}>Not about that</button></p>{/if}
   <textarea rows="1" bind:this={box} bind:value={said} aria-label="Think out loud" placeholder={state?.empty?'A sentence is enough to start':'Think out loud, or ask about your book'} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
@@ -114,8 +118,7 @@
 
 <style>
  main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 20px}
- header{display:flex;align-items:center;gap:14px;padding:10px 0;max-width:1240px;width:100%;margin:auto}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
+ header{display:flex;align-items:center;gap:14px;padding:10px 0;max-width:1240px;width:100%;margin:auto}main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .table{flex:1;max-width:1100px;width:100%;margin:0 auto;padding:clamp(24px,6vh,70px) 0 40px}
  h1{font:italic 500 clamp(26px,3.4vw,42px)/1.25 var(--serif);text-align:center;text-wrap:balance;max-width:22em;margin:0 auto 34px;overflow-wrap:anywhere;color:var(--desk-text)}
  .reply,.hint{text-align:center;max-width:44em;margin:0 auto 24px;color:var(--desk-dim)}

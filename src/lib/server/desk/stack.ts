@@ -128,7 +128,7 @@ function keep(novel:string,batch:string){return db.transaction(()=>{
  for(const s of set){
   const now=current(novel,s.target!,s.body);
   if(!now||now.text!==s.before)throw new CoreError(409,'“'+s.title+'” has changed since this was prepared, so nothing was kept. Set it aside, or run this again.');
-  if(s.after!==s.before)write(novel,s.target!,s.body,s.after!,now.rev,'Changed with the stack');
+  if(s.after!==s.before)write(novel,s.target!,s.body,s.after!,now.rev,'Changed through the whole book');
   mark(s.id,'kept');
  }
  return {ok:true};
@@ -139,7 +139,7 @@ function undo(novel:string,batch:string){return db.transaction(()=>{
  for(const s of set){
   const now=current(novel,s.target!,s.body);
   if(!now||now.text!==s.after)throw new CoreError(409,'You have changed “'+s.title+'” since keeping this. Nothing was undone, so your words are safe.');
-  if(s.after!==s.before)write(novel,s.target!,s.body,s.before!,now.rev,'Undid a change from the stack','restore');
+  if(s.after!==s.before)write(novel,s.target!,s.body,s.before!,now.rev,'Undid a change made through the whole book','restore');
   mark(s.id,'slip');
  }
  return {ok:true};

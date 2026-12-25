@@ -180,14 +180,14 @@ export function nightAction(novel:string,input:unknown){
    if(s.kind!=='name'||s.chosen)throw new CoreError(400,'That is not a name you can use.');
    const card=op.card&&db.prepare('SELECT * FROM cards WHERE id=? AND novel_id=?').get(op.card,novel) as any;
    if(!card)throw new CoreError(404,'Choose whose name it is.');
-   updateCard(card.id,{title:s.title,baseRev:card.rev},{source:'ai',note:'Named at the night table'});
+   updateCard(card.id,{title:s.title,baseRev:card.rev},{source:'ai',note:'Named while brainstorming'});
    change(s.id,{chosen:{card:card.id,was:card.title}});
    return {ok:true};
   })();
   case 'unname':return db.transaction(()=>{
    const s=slip(novel,op.id),card=s.chosen&&db.prepare('SELECT * FROM cards WHERE id=?').get(s.chosen.card) as any;
    if(!card||card.title!==s.title)throw new CoreError(409,'That card was renamed since, so nothing was undone.');
-   updateCard(card.id,{title:s.chosen!.was,baseRev:card.rev},{source:'restore',note:'Undid a name from the night table'});
+   updateCard(card.id,{title:s.chosen!.was,baseRev:card.rev},{source:'restore',note:'Undid a name from brainstorming'});
    change(s.id,{chosen:undefined});
    return {ok:true};
   })();

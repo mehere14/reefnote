@@ -8,6 +8,8 @@
  import DeskRoom from '$lib/components/DeskRoom.svelte';
  import SceneOptions from '$lib/components/SceneOptions.svelte';
  import DeskNav from '$lib/components/DeskNav.svelte';
+ import {places} from '$lib/places';
+ import {keepUnsent,unsent} from '$lib/unsent';
 
  type Change={id:string;status:string;title:string;type:string;target:string;whole:boolean;before:string;after:string;swaps:Swap[];stale:boolean};
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;plots:PlotScenes[];scenes:{id:string;title:string;chapter:string;words:number}[];
@@ -50,6 +52,8 @@
  const toggle=(i:number)=>{lines=lines.includes(i)?lines.filter(x=>x!==i):[...lines,i]};
  const when=(at:number)=>new Date(at).toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
  const many=(n:number,one:string)=>n+' '+one+(n===1?'':'s');
+ said=unsent(novel,'stack');
+ $: keepUnsent(novel,'stack',said);
  onMount(()=>{
   const motion=matchMedia('(prefers-reduced-motion:reduce)'),fit=()=>{calm=motion.matches};fit();motion.addEventListener('change',fit);
   void load().catch(e=>{problem=e.message});
@@ -58,12 +62,12 @@
  onDestroy(()=>{dead=true;clearTimeout(timer)});
 </script>
 
-<svelte:head><title>Stack · {state?.novel.title||'Reefnote'}</title></svelte:head>
+<svelte:head><title>{places.stack.name} · {state?.novel.title||'Reefnote'}</title></svelte:head>
 <DeskRoom mood="cold" quiet={calm||$quietDesk}/>
 <main class="desk-page desk-scroll" class:quiet={calm||$quietDesk} use:deskBars>
- <header><b>{state?.novel.title||''}</b><DeskNav {novel} at="stack"/></header>
+ <header><DeskNav {novel} at="stack" title={state?.novel.title||''}/></header>
  <div class="jobs" role="group" aria-label="What to do across the book">{#each jobs as [key,name]}<button aria-pressed={job===key} on:click={()=>{job=key;if(key==='back'&&scene)see()}}>{name}</button>{/each}</div>
- {#if state&&!state.scenes.length}<p class="reply">There are no written scenes yet. The stack works on scenes you have kept.</p>{/if}
+ {#if state&&!state.scenes.length}<p class="reply">There are no written scenes yet. This works on scenes you have kept.</p>{/if}
  {#if job==='voice'&&state?.scenes.length}<fieldset class="paper pick"><legend>Which scenes?</legend><button type="button" on:click={()=>chosen=chosen.length===state?.scenes.length?[]:state!.scenes.map(s=>s.id)}>{chosen.length===state.scenes.length?'Choose none':'Choose all'}</button>{#each byPlot(state.scenes,state.plots) as g}{#if g.title}<h3>{g.title}</h3>{/if}{#each g.scenes as s}<label><input type="checkbox" bind:group={chosen} value={s.id}/> <b>{s.title}</b> <small>{s.chapter}{s.chapter?', ':''}{many(s.words,'word')}{s.also.length?', also in '+s.also.join(', '):''}</small></label>{/each}{/each}</fieldset>{/if}
  {#if job==='back'}<section class="paper" aria-label="Bring back lines">
   <div class="pickrow"><label>Scene <select bind:value={scene} on:change={()=>{version='';see()}}><option value="">Choose a scene</option><SceneOptions scenes={state?.scenes||[]} plots={state?.plots||[]} name={s=>s.title+(s.chapter?' · '+s.chapter:'')}/></select></label>
@@ -92,7 +96,7 @@
  {:else if state?.reply&&!working}<p class="reply">{state.reply}</p>{/if}
  {#if working&&state?.scenes.length}<div class="deck" aria-hidden="true">{#each state.scenes.slice(0,5) as s,i}<span style="--i:{i}">{s.title}</span>{/each}</div>{/if}
  <form on:submit|preventDefault={send}>
-  <p role="status">{state?.working?.status||busy||status||(state&&!state.ready?'Add an AI provider in Settings to use the stack.':job==='check'||job==='carry'?'This reads every scene and card with the lighter AI.':job==='voice'?'One sample scene comes first. The rest wait for your yes.':'')}</p>
+  <p role="status">{state?.working?.status||busy||status||(state&&!state.ready?'Add an AI provider in Settings to use this.':job==='check'||job==='carry'?'This reads every scene and card with the lighter AI.':job==='voice'?'One sample scene comes first. The rest wait for your yes.':'')}</p>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   {#if job!=='back'}<textarea rows="1" bind:value={said} aria-label={jobs.find(j=>j[0]===job)?.[1]} placeholder={hint} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>{/if}
   {#if working}<button type="button" on:click={()=>act({action:'stop'})}>Stop</button>{:else if job!=='back'}<button class="go" disabled={!said.trim()||!!busy||!state?.ready||!state?.scenes.length||job==='voice'&&!chosen.length}>{job==='check'?'Check':job==='carry'?'Carry it':'Try one'}</button>{/if}
@@ -101,8 +105,7 @@
 
 <style>
  main{position:relative;z-index:1;display:flex;flex-direction:column;color:var(--desk-text);font-size:16px;padding:0 24px}
- header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}header b{font:italic 500 18px var(--serif);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .jobs{display:flex;gap:8px;flex-wrap:wrap}.jobs button{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
+ header{display:flex;align-items:center;gap:14px;padding:10px 0;width:100%}.jobs{display:flex;gap:8px;flex-wrap:wrap}.jobs button{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui);text-decoration:none;display:inline-flex;align-items:center}
  main :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .jobs{justify-content:center;margin:20px 0 26px}.jobs button[aria-pressed=true]{background:var(--paper);color:var(--ink);border-color:var(--paper)}
  .reply{text-align:center;max-width:44em;margin:10px auto 24px;font:19px/1.55 var(--serif)}

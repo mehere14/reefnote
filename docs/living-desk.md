@@ -1,6 +1,12 @@
 # The living desk
 
-`/n/<book>/desk` writes one scene on a page, with the cards it read on the left and the card changes it noticed on the right. Open it with **Living desk** in the book menu or **Take to the desk** on a card.
+`/n/<book>/desk` writes one scene on a page, with the cards it read on the left and the card changes it noticed on the right. Open it with **Write** in the book menu or **Open in Write** on a card.
+
+## Names
+
+The writer sees **Write** (`desk`), **Board** (`board`), **Brainstorm** (`night`), **Across the book** (`stack`) and **Story bible** (the cards). These names, and the text behind each tab's info icon, live in `src/lib/places.ts`. Addresses, stored data and the code keep the names in brackets, and so does the rest of this page.
+
+The list in the top right corner changes the novel and loads a whole new page, so nothing carries over from one book to another. Work under way goes on in the server. Words typed but not sent stay on the device for that book and tab (`src/lib/unsent.ts`).
 
 ## What it promises
 

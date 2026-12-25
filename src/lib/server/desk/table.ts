@@ -20,7 +20,7 @@ const slipRows=(novel:string,where:string,...args:unknown[])=>(db.prepare(`SELEC
  .map((r):Slip=>({...JSON.parse(r.payload),id:r.id,status:r.status}));
 function slip(novel:string,wanted:string,status:string[]=['slip']){
  const found=slipRows(novel,'id=?',wanted)[0];
- if(!found||!status.includes(found.status))throw new CoreError(404,'That slip is no longer on the table.');
+ if(!found||!status.includes(found.status))throw new CoreError(404,'That is no longer here.');
  return found;
 }
 /** A slip is a suggestion nothing can accept, so leaving it on the table can never change the book. */

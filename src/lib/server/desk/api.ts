@@ -77,10 +77,10 @@ export function undo(novel:string,suggestion:string){
   if(p.field==='prose'){
    const prose=db.prepare('SELECT text,rev FROM scene_prose WHERE scene_id=?').get(card.id) as {text:string;rev:number};
    if(prose.text!==p.text)changed();
-   saveProse(card.id,{text:before.prose,baseRev:prose.rev},{source:'restore',note:'Undid a scene kept at the desk'});
+   saveProse(card.id,{text:before.prose,baseRev:prose.rev},{source:'restore',note:'Undid a kept scene'});
   }else{
    if(card.body!==p.text)changed();
-   updateCard(card.id,{body:before.body,baseRev:card.rev},{source:'restore',note:'Undid a change kept at the desk'});
+   updateCard(card.id,{body:before.body,baseRev:card.rev},{source:'restore',note:'Undid a kept change'});
   }
   pencil((db.prepare('SELECT rev FROM cards WHERE id=?').get(card.id) as any).rev);
  })();

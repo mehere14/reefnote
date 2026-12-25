@@ -25,7 +25,7 @@ export function savePencil(turn:string,scene:Scene&{novel_id:string},text:string
   db.prepare(`INSERT INTO suggestions(id,novel_id,turn_id,origin,scope,target_card_id,base_rev,action,payload,what,why,preview,fingerprint,status,created_at)
    VALUES(?,?,?,'ai',?,?,?,'update_card',?,?,?,?,?,?,?)
    ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,preview=excluded.preview,status=excluded.status`)
-   .run(id,scene.novel_id,turn,scene.id,scene.id,scene.rev,payload,'Draft '+scene.title,'Written at the desk.',text.slice(0,600),'desk:'+turn,status,Date.now());
+   .run(id,scene.novel_id,turn,scene.id,scene.id,scene.rev,payload,'Draft '+scene.title,'Written with the co-writer.',text.slice(0,600),'desk:'+turn,status,Date.now());
   if(status!=='pending')return;
   // A finished draft replaces earlier pencil for this scene, with the card changes that came from it.
   db.prepare(`UPDATE suggestions SET status='superseded',resolved_at=? WHERE status IN ('pending','drafting') AND turn_id!=?
