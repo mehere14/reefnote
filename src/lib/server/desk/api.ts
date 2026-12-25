@@ -9,6 +9,7 @@ import {getConfig} from '../ai/settings';
 import {checkpointSchema} from '../ai/theatre-draft';
 import {cardsRead,deskPlan} from './draft';
 import {blank,example,guessRules,hand,smooth,tell,type Steer} from './steer';
+import {useIfDone} from '../usage';
 import {board} from './board';
 import {clearTable,night} from './night';
 import {changedLines,paragraphs,type DeskChange,type Fork,type Strike} from '../../desk';
@@ -129,6 +130,9 @@ async function freshChat(novel:string,scene:string,signal:AbortSignal){
 export async function deskAction(novel:string,input:unknown,url:URL,dispatch:Dispatch,signal:AbortSignal){
  getNovel(novel);
  const op=action.parse(input);
+ return useIfDone('desk.'+op.action,()=>act(novel,op,url,dispatch,signal));
+}
+async function act(novel:string,op:z.infer<typeof action>,url:URL,dispatch:Dispatch,signal:AbortSignal){
  async function start(scene:string,body:object,steer?:Steer){
   if(db.prepare(`SELECT 1 FROM turns WHERE novel_id=? AND scope=? AND ${busy}`).get(novel,scene))throw new CoreError(409,'This scene is already being written.');
   const target=new URL('/api/novels/'+novel+'/turns',url);

@@ -33,7 +33,11 @@ The list in the top right corner changes the novel and loads a whole new page, s
 - `src/lib/server/desk/api.ts`: `GET` and `POST /api/novels/:id/desk`.
 - `src/routes/n/[novelId]/desk/+page.svelte`: the page.
 
-There are no new tables. An unfinished draft is a suggestion with the status `drafting`, which nothing can accept.
+`tool_uses` holds one row for each use of a tool: its name and the time, never the writer's words. An unfinished draft is a suggestion with the status `drafting`, which nothing can accept.
+
+## Counting tools
+
+`src/lib/server/usage.ts` counts a use and carries the tool's name to every AI call made inside it, so `llm_requests.tool` says who asked. Names and places are in `src/lib/tools.ts`. Settings shows both. Google Search is priced for its words, not for Google's own fee per search.
 
 ## Checking it
 
@@ -53,6 +57,7 @@ Ties between cards are links, shown as **Links/relationships**. Nothing offers a
 - **Slips** (ideas, names, answers, checks) are `suggestions` rows with status `slip` and a fingerprint starting `slip:`. No review screen can accept that status, so what lies on the table never changes the book. Joined, set-aside and used slips keep their rows, so each step can be undone.
 - **A card** made from an idea, or filed from the talk, is an ordinary pending suggestion. Keep, Hand back and Undo are the desk's.
 - **A name** is checked against the names in the book in code (`clash` in `src/lib/desk.ts`). Using one renames the card, with Undo. Scenes already written keep the old name.
+- **People**: “Create Oren, husband of Sabe and father of Tuck” lays one `people` slip with the cards, headings and links it would make (`src/lib/server/desk/people.ts`). Code decides who has a card already, keeps one link for each pair, and marks anything the writer did not say. Every line can be unticked. Keep saves the ticked lines in one transaction. Undo removes its links first, then its cards, and refuses if any of them has changed since.
 - **Answers** list a source only when its exact words are in that card or its scene.
 - **Facts** come from Google Search when the AI provider is Google (`src/lib/server/ai/google-search.ts`). The writer sees the question and presses Search before it is sent, and nothing else goes with it. Google's terms ask that the answer is shown unchanged beside its search suggestions and is not analysed, so it is one request, shown as given, and never put in the chat, a card or any later request. They also limit keeping results to two years. An answer with no source is not shown as a fact. A registered `ResearchTool` (`research-tool.ts`) is used first if there is one. Director's Theatre does not use Google Search, because it passes results to another model.
 - The work runs in the server and carries on when the page closes. The page asks how it is going about once a second.

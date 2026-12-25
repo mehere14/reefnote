@@ -9,6 +9,7 @@ import {getPrompt} from '../ai/prompts';
 import {draftOutput} from '../ai/providers';
 import {getConfig} from '../ai/settings';
 import {scenePlots} from './plots';
+import {useIfDone} from '../usage';
 import {applyEdits} from './steer';
 import {tableAt,type Kit} from './table';
 
@@ -154,6 +155,9 @@ function earlier(novel:string,scene:string,version:string){
 export function stackAction(novel:string,input:unknown){
  getNovel(novel);
  const op=action.parse(input);
+ return useIfDone('stack.'+op.action,()=>act(novel,op));
+}
+function act(novel:string,op:z.infer<typeof action>){
  switch(op.action){
   case 'check':case 'carry':{const result=begin(novel,op.text,kit=>look(kit,op.text,op.action==='carry'));say(novel,'user',op.text);return result}
   case 'voice':{

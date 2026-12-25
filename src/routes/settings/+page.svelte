@@ -6,6 +6,7 @@
  import {page} from '$app/stores';
  import StyleLibrary from '$lib/components/StyleLibrary.svelte';
  import {api} from '$lib/api';
+ import {placeOrder,toolLabel,toolOf,type ToolUse} from '$lib/tools';
  type RequestLogEntry = {
   id: string;
   started_at: number;
@@ -17,8 +18,13 @@
   output_cost_usd: number | null;
   latency_ms: number;
   status: string;
+  tool: string | null;
  };
  let settings:any={},models:any[]=[],requestLog:RequestLogEntry[]=[];
+ let uses:ToolUse[]=[],days=30,unused=false;
+ $: shown=uses.filter(u=>unused||u.uses||u.calls);
+ $: toolGroups=[...new Set(shown.map(u=>toolOf(u.tool).place))].sort((a,b)=>placeOrder.indexOf(a)-placeOrder.indexOf(b)).map(place=>({place,rows:shown.filter(u=>toolOf(u.tool).place===place).sort((a,b)=>b.uses-a.uses||b.calls-a.calls||a.tool.localeCompare(b.tool))}));
+ async function loadUses(){await safely(async()=>{uses=await api('/settings/tools?days='+days);});}
  const usd = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD', maximumFractionDigits:6});
  function displayCost(cost: number | null) {
   return cost == null ? '—' : cost > 0 && cost < 0.000001 ? '<$0.000001' : usd.format(cost);
@@ -37,7 +43,7 @@
  $: returnTo=/^\/n\/[^?#]+(?:\?[^#]*)?$/.test(requestedReturn)?requestedReturn:'/';
  async function safely(fn:()=>Promise<any>){error='';notice='';try{return await fn();}catch(e:any){error=e.message;}}
  onMount(()=>{void load();});
- async function load(){await safely(async()=>{settings=await api('/settings');provider=settings.provider||'anthropic';baseUrl=settings.baseUrl||'';modelWrite=settings.modelWrite||'';modelStruct=settings.modelStruct||'';budget=settings.budget||(isNeon(modelWrite)?neonBudget:32000);styleBudget=settings.styleBudget||2000;inlineOptions=settings.inlineOptions??3;inlineBreak=settings.inlineBreak??true;inlineModel=settings.inlineModel??'main';tempWrite=settings.temps?.write??.9;tempStruct=settings.temps?.struct??0;await Promise.all([loadModels(),loadRequestLog(),loadPrompts()]);});loading=false;}
+ async function load(){await safely(async()=>{settings=await api('/settings');provider=settings.provider||'anthropic';baseUrl=settings.baseUrl||'';modelWrite=settings.modelWrite||'';modelStruct=settings.modelStruct||'';budget=settings.budget||(isNeon(modelWrite)?neonBudget:32000);styleBudget=settings.styleBudget||2000;inlineOptions=settings.inlineOptions??3;inlineBreak=settings.inlineBreak??true;inlineModel=settings.inlineModel??'main';tempWrite=settings.temps?.write??.9;tempStruct=settings.temps?.struct??0;await Promise.all([loadModels(),loadRequestLog(),loadUses(),loadPrompts()]);});loading=false;}
  async function loadRequestLog(){await safely(async()=>{requestLog=await api('/settings/requests');});}
  async function loadModels(){try{const value=await api(`/settings/models?provider=${provider}&baseUrl=${encodeURIComponent(baseUrl)}`);models=Array.isArray(value)?value:value.models||[];}catch{models=[];}}
  const settingsBody=()=>({provider,...(apiKey?{apiKey}:{}),...(baseUrl?{baseUrl}:{}),modelWrite,modelStruct,budget:Number(budget),styleBudget:Number(styleBudget),inlineOptions,inlineBreak,inlineModel,temps:{write:Number(tempWrite),struct:Number(tempStruct)}});
@@ -55,8 +61,22 @@
   {#if budget!==neonBudget}<button type="button" on:click={()=>budget=neonBudget}>Use recommended {neonBudget.toLocaleString('en-US')} tokens</button>{/if}
  {/if}<label for="style-budget">Style allocation (tokens, soft limit)</label><input id="style-budget" type="number" min="100" max="20000" bind:value={styleBudget}/><p class="help">Samples are shortened first. Required rules and notes must fit within the total context budget.</p><div class="two"><div><label for="tempwrite">Writing temperature</label><input id="tempwrite" type="number" min="0" max="2" step="0.1" bind:value={tempWrite}/></div><div><label for="tempstruct">Structuring temperature</label><input id="tempstruct" type="number" min="0" max="2" step="0.1" bind:value={tempStruct}/></div></div></details><p class="help" aria-live="polite">{testStatus}</p><div class="foot"><button class="btn ghost" disabled={busy} on:click={testConnection}>Test connection</button><a class="btn ghost" href={returnTo}>Cancel</a><button class="btn" disabled={busy} on:click={saveSettings}>Save settings</button></div></section><section class="settings-panel dlg prompt-editor"><h2>AI prompts</h2><p class="help">Edit the instructions used by the AI. Saved prompts apply to future requests and remain saved when Reefnote restarts. Card selection, conversation history, and other request context are managed by Reefnote.</p><label for="prompt-select">Prompt</label><select id="prompt-select" bind:value={selectedPrompt} on:change={selectPrompt} disabled={promptBusy}>{#each prompts as prompt}<option value={prompt.id}>{promptLabel(prompt.id)}{prompt.modified?' · Modified':''}</option>{/each}</select><ExpandableEditor label="Instructions" disabled={promptBusy}><label slot="label" class="editor-label" for="prompt-text">Instructions {currentPrompt?.modified?'(modified)':'(default)'}</label><textarea id="prompt-text" class="prompt-text" bind:value={promptDraft} disabled={promptBusy} spellcheck="false"></textarea></ExpandableEditor><details><summary>View default instructions</summary><pre>{currentPrompt?.defaultValue}</pre></details><div class="foot"><button class="btn ghost" disabled={promptBusy} on:click={resetAllPrompts}>Reset all prompts</button><button class="btn ghost" disabled={promptBusy} on:click={()=>saveSelectedPrompt(true)}>Reset this prompt</button><button class="btn" disabled={promptBusy||!promptDraft.trim()||promptDraft===currentPrompt?.value} on:click={()=>saveSelectedPrompt()}>Save prompt</button></div></section><section class="settings-panel dlg"><StyleLibrary manager={true}/></section>
 <section class="settings-panel dlg request-log">
+ <h2>Tool use</h2>
+ <p class="help">How often each tool is used in all your books, and what its AI calls cost. Counting started when this was added. Tools marked “no AI” are done by plain code and cost nothing. Only the tool and the time are recorded, never your words.</p>
+ <div class="tool-filter"><label for="tool-days">Show</label><select id="tool-days" bind:value={days} on:change={loadUses}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={0}>All time</option></select><label><input type="checkbox" bind:checked={unused}/> Include tools never used</label></div>
+ <div class="request-log-scroll">
+  <table aria-label="Tool use">
+   <thead><tr><th>Tool</th><th>Uses</th><th>AI calls</th><th>Failed calls</th><th>Cost</th><th>Last used</th></tr></thead>
+   {#each toolGroups as group (group.place)}<tbody>
+    <tr class="tool-place"><th colspan="6" scope="rowgroup">{group.place}</th></tr>
+    {#each group.rows as u (u.tool)}{@const t=toolOf(u.tool)}<tr><td>{t.name}</td><td>{u.uses}</td><td>{t.ai?u.calls:'no AI'}</td><td>{u.failed||'—'}</td><td>{t.ai?displayCost(u.cost):'—'}{#if u.unpriced&&u.cost!=null}<br/><small>{u.unpriced} without a price</small>{/if}</td><td>{u.last?new Date(u.last).toLocaleString():'—'}</td></tr>{/each}
+   </tbody>{:else}<tbody><tr><td colspan="6">Nothing used in this time.</td></tr></tbody>{/each}
+  </table>
+ </div>
+</section>
+<section class="settings-panel dlg request-log">
  <h2>Request Log</h2>
- <p class="help">Latest 200 requests. Gemini cost estimates use standard paid rates in USD and account for cached input and thinking tokens. A dash means the value is unavailable.</p>
+ <p class="help">Latest 200 requests. Gemini cost estimates use standard paid rates in USD and account for cached input and thinking tokens. Google Search is priced for its words only, not Google’s own fee for each search. A dash means the value is unavailable.</p>
  <button class="btn ghost" on:click={loadRequestLog}>Refresh log</button>
  <div class="request-log-scroll">
   <table>
@@ -66,7 +86,7 @@
      {@const total = request.input_cost_usd != null && request.output_cost_usd != null
       ? request.input_cost_usd + request.output_cost_usd : null}
      <tr>
-      <td>{new Date(request.started_at).toLocaleString()}<br/>{request.provider} · {request.model}</td>
+      <td>{new Date(request.started_at).toLocaleString()}<br/>{request.provider} · {request.model}{#if request.tool}<br/><b>{toolLabel(request.tool)}</b>{/if}</td>
       <td>{request.tokens_in??'—'}</td>
       <td>{request.tokens_out??'—'}</td>
       <td>{displayCost(request.input_cost_usd)}</td>
@@ -93,6 +113,8 @@
  .prompt-editor .prompt-text{min-height:280px;font:14px/1.6 var(--ui);margin-bottom:16px}
  .prompt-editor pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 var(--ui);padding:16px;background:var(--soft);border-radius:6px}
  .request-log{margin-top:0}
+ .tool-filter{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:12px 0}.tool-filter label{margin:0;display:inline-flex;flex-direction:row;align-items:center;gap:8px;min-height:44px;white-space:nowrap}.tool-filter input{width:20px;height:20px;margin:0;flex:none}.tool-filter select{width:auto;min-height:44px;margin:0}
+ .tool-place th{text-align:left;background:var(--soft)}
  .request-log-scroll{max-height:520px}
  @media(max-width:600px){.settings-page{padding:20px 12px 40px}.settings-panel{padding:22px 18px}.settings-panel :global(.two){grid-template-columns:1fr}.settings-panel :global(.foot){flex-wrap:wrap}}
 </style>

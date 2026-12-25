@@ -113,7 +113,7 @@ async function look(kit:Kit,question:Slip){
   if(!web){mark(question.id,'aside');return say(kit.novel,'assistant','Google gave no sources for “'+question.body+'”. Treat it as an idea, not a fact.')}
   db.transaction(()=>{lay(kit,[{kind:'fact',title:question.body,body:'',web,about:question.about}]);mark(question.id,'used')})();
   // Only the question goes in the chat. The chat is sent to the model later, and Google's answer must not be.
-  return say(kit.novel,'assistant','Looked up “'+question.body+'”. What Google found is on the table.');
+  return say(kit.novel,'assistant','Looked up “'+question.body+'”. What Google found is here.');
  }
  if(!tool)throw new CoreError(409,'No web search is set up.');
  kit.status('Searching with '+tool.name);

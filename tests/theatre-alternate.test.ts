@@ -40,7 +40,7 @@ async function salt(){
  return {id,base,petra,ivo,scene,chapter,post,list,read,text,finish,start};
 }
 /** Everything outside the alternates’ own two tables. */
-const everythingElse=()=>JSON.stringify((db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'theatre_alternate%' AND name NOT LIKE 'sqlite_%' AND name<>'llm_requests' ORDER BY name").pluck().all() as string[])
+const everythingElse=()=>JSON.stringify((db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'theatre_alternate%' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('llm_requests','tool_uses') ORDER BY name").pluck().all() as string[])
  .map(name=>[name,db.prepare(`SELECT * FROM "${name}"`).all()]));
 beforeEach(()=>{if(!db.memory)throw Error('Test database must be in memory');sent.length=0;resetPrompts()});
 afterEach(()=>vi.unstubAllGlobals());

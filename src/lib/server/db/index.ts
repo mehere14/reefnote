@@ -25,6 +25,7 @@ db.transaction(()=>{
  for (const name of ['input_cost_usd', 'output_cost_usd']) {
   if (!columns.has(name)) db.exec(`ALTER TABLE llm_requests ADD COLUMN ${name} REAL`);
  }
+ if (!columns.has('tool')) db.exec('ALTER TABLE llm_requests ADD COLUMN tool TEXT');
 }).immediate();
 db.exec(`CREATE TRIGGER IF NOT EXISTS cards_fts_delete AFTER DELETE ON cards BEGIN DELETE FROM fts WHERE card_id=OLD.id; END;`);
 if (!(db.prepare('PRAGMA table_info(turns)').all() as Array<{name:string}>).some(x=>x.name==='include_card_context')) db.exec('ALTER TABLE turns ADD COLUMN include_card_context INTEGER NOT NULL DEFAULT 1');

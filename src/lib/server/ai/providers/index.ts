@@ -1,6 +1,7 @@
 import {isNeon,neonDraftOutput,thinkingRoom} from '../../../model-context';
 import {getPrompt} from '../prompts';
 import db from '../../db';
+import {toolNow} from '../../usage';
 import {ulid} from 'ulid';
 import type { ZodType } from 'zod';
 import {estimateGeminiCost, type GeminiUsage} from './gemini-cost';
@@ -44,7 +45,7 @@ export function createProvider(config:Config):Provider{
   return data.choices?.[0]?.delta?.content||data.delta?.text||'';
  }
  async function* stream(o:Options){
-  const started=Date.now(),usage:RequestUsage={input:null,output:null};let status='error';
+  const tool=toolNow(),started=Date.now(),usage:RequestUsage={input:null,output:null};let status='error';
   try{
   let path='/chat/completions';let body:any={model:o.model,messages:[{role:'system',content:o.system},...o.messages.map(m=>({role:m.role,content:m.images?.length?[{type:'text',text:m.content},...m.images.map(i=>({type:'image_url',image_url:{url:`data:${i.mime};base64,${i.data}`}}))]:m.content}))],max_tokens:o.maxTokens,temperature:o.temperature,stream:true};
   if(kind==='openai'&&/^(o[134](?:-|$)|gpt-5(?:\.|-|$))/.test(o.model)){delete body.max_tokens;delete body.temperature;body.max_completion_tokens=o.maxTokens;}
@@ -91,8 +92,8 @@ export function createProvider(config:Config):Provider{
       estimateGeminiCost(o.model,started,usage.gemini)
     : undefined;
    db.prepare(`INSERT INTO llm_requests
-    (id,provider,model,started_at,latency_ms,tokens_in,tokens_out,status,input_cost_usd,output_cost_usd)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(ulid(),kind,o.model,started,Date.now()-started,usage.input,usage.output,status,cost?.inputUsd??null,cost?.outputUsd??null);
+    (id,provider,model,started_at,latency_ms,tokens_in,tokens_out,status,input_cost_usd,output_cost_usd,tool)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(ulid(),kind,o.model,started,Date.now()-started,usage.input,usage.output,status,cost?.inputUsd??null,cost?.outputUsd??null,tool);
   }
  }
  const p:Provider={stream,
