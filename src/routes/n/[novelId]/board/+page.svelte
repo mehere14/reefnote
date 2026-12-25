@@ -84,7 +84,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="cell" style="--o:{ci*1000+ri+1}" class:empty={!cell(l.id,c.id).length} class:over={over===l.id+'|'+c.id} on:dragover={e=>{if(dragging&&c.id){e.preventDefault();over=l.id+'|'+c.id}}} on:dragleave={()=>over=''} on:drop|preventDefault={()=>place(dragging,l.id,c.id)}>
      {#each cell(l.id,c.id) as b (b.id)}<article class="beat in" class:pencil={b.pencil} class:weak={b.note?.verdict==='weak'} class:strong={b.note?.verdict==='strong'} draggable={!busy&&!working} on:dragstart={e=>{dragging=b.id;e.dataTransfer?.setData('text/plain',b.id)}} on:dragend={()=>{dragging='';over=''}}>
-      <button class="title" aria-expanded={open===b.id} on:click={()=>open=open===b.id?'':b.id}>{b.title}{#if b.note}<span class="mark">{b.note.verdict==='weak'?'Weak':'Strong'}</span>{/if}</button>
+      <button class="title" aria-expanded={open===b.id} on:click={()=>open=open===b.id?'':b.id}>{b.title}{#if b.kind}<span class="kindof">{b.kind[0].toUpperCase()+b.kind.slice(1).replaceAll('-',' ')}</span>{/if}{#if b.note}<span class="mark">{b.note.verdict==='weak'?'Weak':'Strong'}</span>{/if}</button>
       <small class="phone-lane">{l.title}</small>
       {#if open===b.id}<p>{b.body}</p>{#if b.scene}<p class="small">Scene: {b.scene.title}{b.written?', written':''}</p>{/if}
        {#if b.note}<p class="why"><b>{b.note.verdict==='weak'?'Why it is weak':'Why it works'}</b> {b.note.why}{#if b.note.fix}<br/><b>Try</b> {b.note.fix}{/if}</p>{/if}
@@ -127,6 +127,7 @@
  .cell{border-radius:var(--radius);min-height:64px;display:flex;flex-direction:column;gap:8px;padding:4px;border:1px solid transparent}.cell.empty{border-color:var(--desk-line);opacity:.5}.cell.over{border:2px solid var(--desk-gold);opacity:1}
  .beat{background:var(--paper);color:var(--ink);border-radius:var(--radius-s);padding:4px 14px;box-shadow:var(--shadow-lg);cursor:grab}.beat.pencil{outline:1.5px dashed var(--accent);outline-offset:-5px}
  .beat .title{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:48px;text-align:left;border:0;background:none;padding:0;color:inherit;font:600 17px/1.3 var(--serif)}.beat p{white-space:pre-line;font:16px/1.5 var(--serif);margin:0 0 8px}.phone-lane{display:none}
+ .kindof{display:block;font:500 13px var(--ui);color:var(--dim)}
  .mark{font:600 13px var(--ui)}.weak .mark{color:var(--pending-ink)}.strong .mark{color:var(--accent)}
  .judged .beat.weak:not(:focus-within):not(:hover){background:color-mix(in srgb,var(--paper) 72%,transparent);box-shadow:none}.judged .beat.strong{box-shadow:0 0 0 3px var(--desk-gold),0 0 26px var(--desk-gold-soft)}
  .why{border-left:3px solid var(--desk-gold);padding-left:10px}.row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:0 -8px 6px}.move{display:grid;gap:8px;padding-bottom:10px}.move label{font:14px var(--ui)}.move select{display:block;width:100%;min-height:44px;margin-top:3px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-s)}
