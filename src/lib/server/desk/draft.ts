@@ -3,7 +3,7 @@ import db from '../db';
 import {CARD_TYPES} from '../core';
 import {use} from '../usage';
 import {cleanDraft,jsonReply} from '../../theatre';
-import {addFact,lineFor,overused,moods,namesOf,quoted,type DeskCard,type Mood} from '../../desk';
+import {addFact,detailLimit,lineFor,mentionsDetail,overused,paragraphs,sentences,moods,namesOf,quoted,type DeskCard,type Mood} from '../../desk';
 import {getPrompt} from '../ai/prompts';
 import {nearFingerprint,simhash,storeSuggestion} from '../ai/structure';
 import {expandTurnContext} from '../ai/turn-context';
@@ -44,9 +44,15 @@ function leaning(text:string){
  const worn=overused(text);
  return worn.length?'\n\nThis scene already leans on '+worn.map(w=>w.word+' ('+w.count+' times)').join(', ')+'. Use them rarely from here. Let place, objects, speech, silence and what people decide carry the feeling instead. A rule asking for a gesture is met by one good one.':'';
 }
+/** Rules reach the writer with every beat, and a detail named in one is easily taken as something to put in each time. */
+function restraint(details:string[],text:string){
+ if(!details.length)return '';
+ const lines=paragraphs(text).flatMap(p=>sentences(p)),spent=details.filter(d=>lines.filter(l=>mentionsDetail(l.text,d)).length>=detailLimit-1);
+ return '\n\nThe standing rules say how to write, not what to mention. Follow them without showing them off. These words come from the rules, not from this scene: '+details.join(', ')+'. A detail among them may appear once or twice in the whole scene, where it does the most work. Everywhere else, get the same effect in a new way each time.'+(spent.length?' This scene has already used: '+spent.join(', ')+'. Leave those out from here, unless what happens needs them.':'');
+}
 /** Write beat by beat. A blank or cut-off beat is tried once more from the last good one. */
 export function writeAtDesk(scene:Scene&{novel_id:string},beats:Scene[],resume:Checkpoint|undefined,turn:string,steer:Steer,
- generate:(instruction:string)=>Promise<string>,check:(part:string)=>Promise<string>,reached:(beat:number)=>void,
+ details:string[],generate:(instruction:string)=>Promise<string>,check:(part:string,soFar:string)=>Promise<string>,reached:(beat:number)=>void,
  emit:(event:string,data:unknown)=>void,signal:AbortSignal){
  // A plain request should still bring a whole scene, so there is a length to aim for unless the author gives one.
  const share=Math.round(1800/Math.max(beats.length,1)/50)*50;
@@ -60,11 +66,11 @@ export function writeAtDesk(scene:Scene&{novel_id:string},beats:Scene[],resume:C
   if(begun)emit('text',begun);
   for(let attempt=0;;attempt++){
    try{
-    const part=await generate(instruction+length+leaning(soFar)+direction(steer)+(begun?'\n\nThis segment is already begun. Continue from exactly where it stops, and do not repeat any of it:\n'+begun:''));
+    const part=await generate(instruction+length+restraint(details,soFar+'\n\n'+begun)+leaning(soFar)+direction(steer)+(begun?'\n\nThis segment is already begun. Continue from exactly where it stops, and do not repeat any of it:\n'+begun:''));
     if(!part.replace(/^\s*## Draft\s*/i,'').trim())throw Error('The model sent back a blank reply.');
     const rest=cleanDraft(part);
     steer.partial=undefined;beat++;
-    const written=await check(begun?(/^\s*\n\s*\n/.test(part)?begun.trimEnd()+'\n\n':begun)+rest:rest);
+    const written=await check(begun?(/^\s*\n\s*\n/.test(part)?begun.trimEnd()+'\n\n':begun)+rest:rest,soFar);
     soFar+='\n\n'+written;
     return written;
    }catch(error){

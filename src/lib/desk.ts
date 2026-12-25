@@ -161,6 +161,28 @@ export function overused(text:string,limit=5){
  return gestures.flatMap(g=>{const n=text.match(new RegExp('\\b(?:fore)?'+g+'(?:e?s)?\\b','gi'))?.length||0;return n>=limit?[{word:g+'s',count:n}]:[]}).map(x=>x.word==='breaths'?{...x,word:'breath'}:x);
 }
 
+/** “Eye” and “eyes” are one detail. */
+const root=(word:string)=>word.replace(/(?:ing|ed|es|s|e)$/,'');
+const craft=new Set(('bring brings put near always every must only keep make made show shown tell told feel feels feeling feelings emotion emotions mention describe description detail details instead through reader readers book novel story stories voice style tone chapter chapters scene scenes sentence sentences paragraph paragraphs word words line lines page dialogue prose write written writing speak speaks speech talk talks short shorter long longer plain simple past present tense person first second third point view start begin open opening end ends ending endings close use uses used using let give gives stay stays say says said think thinks thought thoughts thing things character characters name names many much most least very often sometimes rarely between before after during while until about other another each both any all few little own same such still even also never without because should could may might can need needs want wants good better best clear sense moment moments action actions pace slow fast quiet humour humor funny').split(' ').map(root));
+/** Things a rule names that prose could dwell on, such as “hands” in “show it in her hands”. What a rule forbids is left to the check for broken rules. `about` is the plan: what a scene is about may come up as often as it likes. */
+export function ruleDetails(rules:string[],about:string){
+ const free=new Set(words(about).map(root)),found=new Map<string,string>();
+ for(const rule of rules)for(const part of rule.replace(/["“][^"”]*["”]/g,' ').split(/[.,;:!?—–]|\b(?:but|instead of|rather than)\b/i)){
+  if(/\b(never|no|not|don['’]?t|avoid|stop|without|less|fewer)\b|n['’]t\b/i.test(part))continue;
+  for(const word of words(part))if(!free.has(root(word))&&!craft.has(root(word))&&!/^\d+$/.test(word))found.set(root(word),found.get(root(word))||word);
+ }
+ return [...found.values()].slice(0,20);
+}
+export const mentionsDetail=(line:string,detail:string)=>words(line).some(w=>root(w)===root(detail));
+/** How often a whole scene may use a detail that only a rule asked for. */
+export const detailLimit=3;
+/** Sentences in the new part that use a rule's detail after the scene has had its share. */
+export function surplus(soFar:string,part:string,details:string[]){
+ const lines=(text:string)=>paragraphs(text).flatMap(p=>sentences(p).map(s=>s.text));
+ const before=lines(soFar),now=lines(part);
+ return details.flatMap(detail=>{const left=Math.max(0,detailLimit-before.filter(l=>mentionsDetail(l,detail)).length);return now.filter(l=>mentionsDetail(l,detail)).slice(left).map(line=>({line,detail}))});
+}
+
 const level=(text:string)=>text.replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[–—]/g,'-').replace(/\u00a0/g,' ').toLowerCase();
 /** The words as they stand in the text, when a quote of them differs only in its quote marks or capitals. Empty when missing or not unique. */
 export function exactly(text:string,quote:string){

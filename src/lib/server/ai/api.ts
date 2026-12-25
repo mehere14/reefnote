@@ -3,7 +3,7 @@ import {cardsRead,deskPlan,noticeChanges,readMood,savePencil,writeAtDesk,type Ch
 import {places} from '../../places';
 import {inTool,toolNow,toolUses,use} from '../usage';
 import {close,findForks,learn,open,reviseAtDesk,rulesFor,strike,take} from '../desk/steer';
-import {changedLines,sentences,type Mood} from '../../desk';
+import {ruleDetails,changedLines,sentences,type Mood} from '../../desk';
 import {checkDraftBudget} from './context/continuity';
 import {expandTurnContext,saveTurnContext} from './turn-context';
 import {recall,recalledText,recalledManifest} from './theatre-recall';
@@ -210,15 +210,17 @@ await Promise.all(Array.from({length:Math.min(3,passages.length)},()=>worker()))
   open(id,session);
   void readMood(provider,c,scene,beats,state.abort.signal).then(found=>{mood=found;if(found)event(id,'mood',found);});
   const rules=rulesFor(t.novel_id,cardsRead(id));
+  // What this scene is about, and the people in it, are not details borrowed from a rule.
+  const details=ruleDetails(rules.map(r=>r.rule),[scene.title,scene.body,user?.text||'',...beats.flatMap(b=>[b.title,b.body]),...cardsRead(id).flatMap(x=>[x.title,...x.names])].join('\n'));
   const generateSafely=async(instruction:string)=>{
    const start=text.length;
    part='';
    try{return await generate(instruction)}
    catch(error){part=text.slice(start);text=text.slice(0,start);throw error}
   };
-  const check=async(written:string)=>{
+  const check=async(written:string,soFar:string)=>{
    if(rules.length)event(id,'progress',{message:'Checking it against your rules'});
-   const {prose,strikes}=await strike(provider,c,written,rules,state.abort.signal);
+   const {prose,strikes}=await strike(provider,c,written,rules,state.abort.signal,{soFar,details});
    for(const hit of strikes){steer.strikes.push(hit);event(id,'strike',hit);}
    return prose;
   };
@@ -240,7 +242,7 @@ await Promise.all(Array.from({length:Math.min(3,passages.length)},()=>worker()))
    }
    for(const fork of steer.forks)if(fork.answer)event(id,'fork',fork);
    for(const note of steer.notes)event(id,'note',{...note,used:true});
-   text=await writeAtDesk(scene,beats,state.resume,id,steer,generateSafely,check,beat=>{session.beat=beat;},
+   text=await writeAtDesk(scene,beats,state.resume,id,steer,details,generateSafely,check,beat=>{session.beat=beat;},
     (name,data)=>{if(name==='checkpoint'){checkpoint=data as Checkpoint;part='';savePencil(id,scene,checkpoint.text,'drafting',{checkpoint,mood,steer,plan});}if(name==='restart')part='';emit(name,data);},state.abort.signal);
   }
   close(id);

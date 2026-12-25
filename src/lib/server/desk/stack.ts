@@ -57,7 +57,7 @@ These are all the lines in a novel about one fact. Say what the book tells us, a
 const carryPrompt=`
 The novelist has made a decision. These are all the lines in the book it could touch. Find the ones that are no longer true, and rewrite each so that it is.`+oddEnd;
 const voicePrompt=`
-Rewrite this scene in the voice the novelist describes. Keep every event, fact, name, line of information and their order. Change how it is told, never what happens. Keep about the same length.
+Rewrite this scene in the voice the novelist describes. Keep every event, fact, name, line of information and their order. Change how it is told, never what happens. Keep about the same length. The rules of the book say how to write, so do not add a detail to the scene only because a rule names it.
 Return only the scene.`;
 
 const clashPrompt=`
