@@ -97,3 +97,25 @@ Check it with `node scripts/smoke-stack.mjs`.
 ## Overused gestures
 
 Before each beat after the first, `overused` counts gestures such as hands, eyes and breath in the scene so far, and the writer is told to use the worn ones rarely. This came from two scenes written by a real model, where “show it in her hands” turned up in nearly every paragraph.
+
+## Edits that wait for a yes
+
+Building up a card, setting up a scene, and voice and style all lay down the same thing: a slip of kind `edits` (`src/lib/server/desk/edits.ts`, shown by `EditSet.svelte`). Each line changes one heading, opening text, scene plan, chapter hook, link or new style card. Lines can be ticked, reworded, or, when they are options for one thing, chosen like a radio button with none chosen at first.
+
+- Keep saves every ticked line in one transaction. A line that replaces text remembers what it replaces, and Keep refuses if that text has changed since.
+- Undo first checks that nothing it would touch has been edited since, then restores text, chapter fields and links. A point of view or style that a Keep replaced comes back.
+- The craft advice comes from the story bible's prompts (`getPrompt('flow.…')`), so changes made in Settings apply here too.
+
+**Build up a card** (Brainstorm, `build.ts`): any card except chapters, scenes, beats and styles. One heading gives three options and leaves out ideas already shown. The whole card gives additions. It also works by asking in the chat.
+
+**Voice and style** (Brainstorm, `build.ts`): for the book, one character, or a new scene style. A pasted passage becomes rules, and the passage itself is added word for word under Sample passages. Without one, it offers three choices. Text from the style library is used exactly.
+
+**Set up a scene** (Write, `setup.ts`, place `setup`): plan, point of view, who is there, place, objects, chapter hooks and style. Names match existing cards only. A name with no card is reported, and nothing is made.
+
+**Find contradictions** (Across the book): checks saved scenes one at a time. A clash is shown only when both quotes are really in the book. **Loose ends** lists setups, questions and escapes with quotes checked in the same way. An idea for a payoff can be pencilled on the Board with its beat type.
+
+Two things are left out on purpose (2026-12-25): automatic warnings, which Mihir does not find useful, and drafting a whole chapter, because Mihir wants one scene at a time.
+
+## Testing
+
+Run builds and tests in a copy of the source outside this folder, with `NOVEL_STUDIO_DB=:memory:`. A build in this folder replaces what the live app serves, and a build opens the database it is pointed at. `scripts/smoke-build.mjs` covers the tools above and `scripts/smoke-header.mjs` the top bar.

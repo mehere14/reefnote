@@ -3,6 +3,7 @@ import {boardAction,boardState} from '$lib/server/desk/board';
 import {scenePlots} from '$lib/server/desk/plots';
 import {stackAction,stackState} from '$lib/server/desk/stack';
 import {nightAction,nightState} from '$lib/server/desk/night';
+import {setupAction,setupState} from '$lib/server/desk/setup';
 import {memory} from '$lib/server/ai/theatre-memory';
 import {outline,createPlannedScene} from '$lib/server/ai/theatre-outline';
 import {trace} from '$lib/server/ai/theatre-trace';
@@ -43,6 +44,8 @@ if(kind==='novels'){
  if(id&&action==='scene-plots'&&method==='GET')return json(scenePlots(id));
  if(id&&action==='stack'&&method==='GET')return json(stackState(id,{scene:url.searchParams.get('scene'),version:url.searchParams.get('version')}));
  if(id&&action==='stack'&&method==='POST')return json(stackAction(id,await body()));
+ if(id&&action==='setup'&&method==='GET')return json(setupState(id,url.searchParams.get('scene')||''));
+ if(id&&action==='setup'&&method==='POST')return json(setupAction(id,await body()));
  if(id&&action==='night'&&method==='GET')return json(nightState(id));
  if(id&&action==='night'&&method==='POST')return json(nightAction(id,await body()));
  if(id&&action==='desk'&&method==='GET')return json(deskState(id,url.searchParams.get('scene')));

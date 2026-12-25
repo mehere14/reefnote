@@ -2,7 +2,7 @@ import {ulid} from 'ulid';
 import {z} from 'zod';
 import db from '../db';
 import {CoreError,createCard,deleteCard,getCard,getNovel,moveCard} from '../core';
-import {quoted,type BoardBeat,type PulledPlot,type Slip} from '../../desk';
+import {beatKinds,quoted,type BoardBeat,type PulledPlot,type Slip} from '../../desk';
 import {assemble} from '../ai/context';
 import {activeChat,storyMessages} from '../ai/chats';
 import {getPrompt} from '../ai/prompts';
@@ -34,9 +34,9 @@ const beatsPrompt=`
 Break the plot into beats for the board. Build it from what the cards say and what the novelist has been thinking about. Never put a different story in their place. A beat is one thing that changes. Follow what the novelist asked, fill the gaps that matter most, and keep what is already on the board. Never repeat a beat.
 Put each beat in a lane, which is a card it mostly belongs to, and in a chapter. Use an existing chapter's id where it fits, or null with a new chapter title. Two new chapters never share a title. Beats that happen together share a chapter and the same scene title.
 When the novelist describes what happens in their own words, that description is the beat. Do not rewrite it, split one moment into several beats, or add beats they did not ask for. When they describe several beats, return every one of them as its own beat. Never merge two or leave one out, however many there are. Spread them over the chapters the way they ask, and where they do not say, put each where the story needs it. They may call a chapter by its number. Give the first and last numbers of the pieces it runs across as "words", and those pieces are copied into the beat exactly. Take in the whole description, from its first piece to its last, and leave out their instructions to you, such as what to call it or where to put it. No piece belongs to two beats, and "what" can then be a few words. Use a title they give. When they only ask for beats and describe nothing themselves, "words" is null.
-Return only JSON, in story order: {"beats":[{"title":"two to seven words","what":"one to three plain sentences","words":[first,last] or null,"lane":"card id from the lanes list, or null","chapter":"existing chapter id, or null","chapter_title":"title","scene":"scene title"}]}. At most twelve beats of your own.`;
+Return only JSON, in story order: {"beats":[{"title":"two to seven words","what":"one to three plain sentences","words":[first,last] or null,"lane":"card id from the lanes list, or null","chapter":"existing chapter id, or null","chapter_title":"title","scene":"scene title","kind":"${beatKinds.join('|')}, or null when none fits"}]}. At most twelve beats of your own.`;
 const text=(max:number)=>z.string().trim().min(1).max(max);
-const beatsReply=z.object({beats:z.array(z.object({title:text(160),what:text(2000),words:z.array(z.coerce.number().int()).length(2).nullish().catch(null),lane:z.string().nullish(),chapter:z.string().nullish(),chapter_title:z.string().max(200).default(''),scene:z.string().max(200).default('')})).min(1).max(100)});
+const beatsReply=z.object({beats:z.array(z.object({title:text(160),what:text(2000),words:z.array(z.coerce.number().int()).length(2).nullish().catch(null),lane:z.string().nullish(),chapter:z.string().nullish(),chapter_title:z.string().max(200).default(''),scene:z.string().max(200).default(''),kind:z.enum(beatKinds).nullish().catch(null)})).min(1).max(100)});
 const reviewPrompt=`
 Judge the structure of this plot as a hard but fair editor. Look for beats with no consequence, causes that come late, lanes that go quiet, two beats doing one job, and an ending the middle does not earn.
 Return only JSON: {"summary":"two or three plain sentences","notes":[{"beat":"id","verdict":"weak|strong","why":"one or two plain sentences about this story","fix":"one concrete change, or an empty string when strong"}]}. Mark only the beats that stand out. You are not changing anything.`;
@@ -55,12 +55,12 @@ function kept(novel:string,g=grid(novel)):BoardBeat[]{
  const order=new Map(g.chapters.map((c,i)=>[c.id,i]));
  return g.beats.filter(b=>b.type==='beat').map(b=>{
   const p=placed.get(b.id),scene=b.parent_id?scenes.get(b.parent_id):undefined;
-  return {id:b.id,title:b.title,body:b.body,lane:p?laneCard.get(p.lane_id)||null:null,chapter:(p&&p.slot!==null?column.get(p.slot):undefined)||scene?.parent_id||'',scene:scene?{id:scene.id,title:scene.title}:null,pencil:false,written:!!scene&&prose.has(scene.id),at:scene?.position??0};
+  return {id:b.id,title:b.title,body:b.body,lane:p?laneCard.get(p.lane_id)||null:null,chapter:(p&&p.slot!==null?column.get(p.slot):undefined)||scene?.parent_id||'',scene:scene?{id:scene.id,title:scene.title}:null,pencil:false,written:!!scene&&prose.has(scene.id),kind:b.subtype||undefined,at:scene?.position??0};
  }).sort((a,b)=>(order.get(a.chapter)??999)-(order.get(b.chapter)??999)||a.at-b.at).map(({at,...b})=>b);
 }
 const pencil=(novel:string):BoardBeat[]=>slipRows(novel,"status='slip'").filter(s=>s.kind==='beat').map(s=>{
  const joins=s.sceneId?inBook(novel,s.sceneId):undefined;
- return {id:s.id,title:s.title,body:s.body,lane:s.lane||null,chapter:joins?joins.chapter:chapterKey(s),scene:joins?{id:joins.id,title:joins.title}:s.scene?{id:'',title:s.scene}:null,pencil:true,written:false};
+ return {id:s.id,title:s.title,body:s.body,lane:s.lane||null,chapter:joins?joins.chapter:chapterKey(s),scene:joins?{id:joins.id,title:joins.title}:s.scene?{id:'',title:s.scene}:null,pencil:true,written:false,kind:s.beatKind||undefined};
 });
 const onBoard=(novel:string)=>[...kept(novel),...pencil(novel)];
 const boardText=(novel:string,g=grid(novel))=>JSON.stringify({chapters:g.chapters.map(c=>({id:c.id,number:c.number,title:c.title})),lanes:g.candidates.map((c:any)=>({id:c.id,type:c.type,title:c.title})).slice(0,300),
@@ -98,7 +98,7 @@ async function suggest(kit:Kit,said:string){
  if(!list.length)return say(kit.novel,'assistant','Everything it thought of is already on the board. Tell it which part feels thin.');
  lay(kit,list.map(b=>{
   const chapter=b.chapter&&chapters.has(b.chapter)?b.chapter:byTitle.get(b.chapter_title.trim().toLowerCase())||null;
-  return {kind:'beat' as const,title:b.title,body:b.own||b.what,lane:b.lane&&lanes.has(b.lane)?b.lane:null,chapter,chapterTitle:chapter?undefined:b.chapter_title.trim()||b.scene.trim()||b.title,scene:b.scene.trim()||b.title};
+  return {kind:'beat' as const,title:b.title,body:b.own||b.what,lane:b.lane&&lanes.has(b.lane)?b.lane:null,chapter,chapterTitle:chapter?undefined:b.chapter_title.trim()||b.scene.trim()||b.title,scene:b.scene.trim()||b.title,beatKind:b.kind};
  }));
  say(kit.novel,'assistant','Beats: '+list.map(b=>b.title).join(', ')+(own?leftOut(said,typed,used):''));
 }
@@ -180,7 +180,7 @@ function keep(novel:string,ids:string[]){return db.transaction(()=>{
    lane=(db.prepare('SELECT id FROM lanes WHERE novel_id=? AND card_id=?').get(novel,wanted.lane) as any)?.id;
    if(!lane)lane=made.lane=createLane(novel,{card_id:wanted.lane}).id;
   }
-  made.beat=createBeat(novel,{title:wanted.title,body:wanted.body,scene_id:scene,...(lane?{lane_id:lane,...(chapter?{slot:chapter.slot,chapter_id:chapter.id}:{})}:{})}).card.id;
+  made.beat=createBeat(novel,{title:wanted.title,body:wanted.body,subtype:wanted.beatKind||'',scene_id:scene,...(lane?{lane_id:lane,...(chapter?{slot:chapter.slot,chapter_id:chapter.id}:{})}:{})}).card.id;
   change(wanted.id,{made});mark(wanted.id,'kept');
  }
  return {batch};
@@ -207,6 +207,13 @@ function unkeep(novel:string,batch:string){return db.transaction(()=>{
  }
  return {ok:true};
 })()}
+/** Pencil in a beat thought of somewhere else in the app. It waits here for a Keep like any other. */
+export function pencilIn(novel:string,beat:{title:string;body:string;kind:string;scene:string}){
+ const joins=inBook(novel,beat.scene),key=ulid();
+ if(!joins)throw new CoreError(409,'That scene is no longer in your book.');
+ db.prepare(`INSERT INTO suggestions(id,novel_id,origin,scope,action,payload,what,why,preview,fingerprint,status,created_at) VALUES(?,?,'ai','${board}','create_card',?,?,'',?,?,'slip',?)`)
+  .run(key,novel,JSON.stringify({kind:'beat',title:beat.title,body:beat.body,lane:null,chapter:joins.chapter||null,sceneId:joins.id,scene:joins.title,beatKind:beat.kind}),beat.title,beat.body.slice(0,600),'slip:'+key,Date.now());
+}
 /** `into` is a scene to join, or `own` for a scene of the beat's own. Without it, a beat keeps the scene it has where it can. */
 function move(novel:string,wanted:string,laneCard:string|null,to:string,into?:string){return db.transaction(()=>{
  const chapter=chapterColumns(novel).find(c=>c.id===to);

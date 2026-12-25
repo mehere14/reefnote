@@ -10,17 +10,23 @@
  import DeskNav from '$lib/components/DeskNav.svelte';
  import {places} from '$lib/places';
  import {keepUnsent,unsent} from '$lib/unsent';
+ import EditSet from '$lib/components/EditSet.svelte';
  import WebFact from '$lib/components/WebFact.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
  type State={novel:{id:string;title:string};ready:boolean;web:string|null;empty:boolean;working:{status:string;said:string}|null;error:string;question:string;reply:string;
-  slips:Slip[];aside:Slip[];changes:DeskChange[];notes:string;cards:{id:string;type:string;title:string}[];types:string[]};
+  slips:Slip[];aside:Slip[];changes:DeskChange[];notes:string;cards:{id:string;type:string;title:string}[];types:string[];builds:{id:string;type:string;title:string;headings:{name:string;empty:boolean}[]}[]};
  const novel=$page.params.novelId!,path='/novels/'+novel;
+ let tool:''|'build'|'style'='',card='',heading='',wish='',target='book',sample='';
  let state:State|undefined,said='',busy='',problem='',status='',about='',joining='',over='',carding='',naming='',whose='',calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined,box:HTMLTextAreaElement|undefined;
  $: ideas=(state?.slips.filter(s=>s.kind==='idea')||[]).reverse();
  // Whatever came last sits nearest the question.
- $: groups=(['people','ideas','names','rest'] as const).slice().sort((a,b)=>latest(state,b)-latest(state,a));
+ $: groups=(['edits','people','ideas','names','rest'] as const).slice().sort((a,b)=>latest(state,b)-latest(state,a));
  $: names=state?.slips.filter(s=>s.kind==='name')||[];
+ $: edits=(state?.slips.filter(s=>s.kind==='edits')||[]).slice().reverse();
+ $: building=state?.builds.find(b=>b.id===card);
+ $: if(building&&heading&&!building.headings.some(h=>h.name===heading))heading='';
+ $: byType=[...new Set(state?.builds.map(b=>b.type)||[])];
  $: told=(state?.slips.filter(s=>s.kind==='people')||[]).slice().reverse();
  $: rest=(state?.slips.filter(s=>['answer','search'].includes(s.kind)||s.kind==='fact'&&!ideas.some(i=>i.id===s.about))||[]).slice().reverse();
  $: hanging=(id:string)=>state?.slips.filter(s=>s.kind==='fact'&&s.about===id)||[];
@@ -29,8 +35,8 @@
  const lost=(s:Slip,b:Bond)=>[[b.from,b.fromCard],[b.to,b.toCard]].some(([name,card])=>!card&&!s.people?.some(p=>p.name===name&&!p.off));
  const include=(id:string,where:object,on:boolean)=>act({action:'tick',id,off:!on,...where});
  const madeCard=(s:Slip,p:Person)=>p.card||s.saved?.cards.find(c=>c.title===p.name)?.id;
- $: heading=state?.working?.said||state?.question||(state?.empty?'What is it about?':'What are you turning over?');
- const latest=(data:State|undefined,group:string)=>data?.slips.findLastIndex(s=>group==='ideas'?s.kind==='idea':group==='names'?s.kind==='name':group==='people'?s.kind==='people':!['idea','name','people'].includes(s.kind)&&!(s.kind==='fact'&&data.slips.some(i=>i.id===s.about&&i.kind==='idea')))??-1;
+ $: asked=state?.working?.said||state?.question||(state?.empty?'What is it about?':'What are you turning over?');
+ const latest=(data:State|undefined,group:string)=>data?.slips.findLastIndex(s=>group==='ideas'?s.kind==='idea':group==='names'?s.kind==='name':group==='people'?s.kind==='people':group==='edits'?s.kind==='edits':!['idea','name','people','edits'].includes(s.kind)&&!(s.kind==='fact'&&data.slips.some(i=>i.id===s.about&&i.kind==='idea')))??-1;
  const label=(type:string)=>({style:'Voice',object:'Object',setting:'Place'} as Record<string,string>)[type]||type[0].toUpperCase()+type.slice(1);
 
  async function load(){
@@ -49,11 +55,16 @@
   try{await fn();await load()}catch(e){problem=(e as Error).message}finally{busy=''}
  }
  const act=(body:object,done='')=>run('One moment…',async()=>{await api(path+'/night','POST',body);status=done});
+ /** Work can fail before the page has first asked how it is going, so its error is looked for here too. */
+ const failedAtOnce=()=>{if(!problem&&state&&!state.working&&state.error)problem=state.error};
+ /** What was asked is kept until the work has started, so a refusal loses nothing. */
+ const use=(body:object)=>run('One moment…',async()=>{await api(path+'/night','POST',body);tool='';wish='';sample=''}).then(failedAtOnce);
  const settle=(action:string,id:string,done:string)=>run('Saving…',async()=>{await api(path+'/desk','POST',{action,id});status=done});
  async function send(){
   const words=said.trim();
   if(!words||state?.working)return;
   await run('One moment…',async()=>{await api(path+'/night','POST',{action:'think',text:words,...(about?{about}:{})});said='';about=''});
+  failedAtOnce();
  }
  const join=(a:string,b:string)=>{joining='';over='';if(a&&a!==b)void act({action:'join',ids:[a,b]})};
  function pick(id:string){if(joining)join(joining,joining===id?'':id);else joining=id}
@@ -74,10 +85,21 @@
 <main class="desk-page desk-scroll" class:quiet={calm||$quietDesk} use:deskBars>
  <DeskNav {novel} at="night" title={state?.novel.title||''}><button disabled={!state||!!busy||!!state.working} on:click={newChat}>New chat</button></DeskNav>
  <section class="table" aria-label="Ideas and answers" aria-busy={!!state?.working}>
-  <h1>{heading}</h1>
+  <h1>{asked}</h1>
+  {#if state}<div class="tools" role="group" aria-label="More to do here">{#if state.builds.length}<button aria-expanded={tool==='build'} on:click={()=>tool=tool==='build'?'':'build'}>Build up a card</button>{/if}<button aria-expanded={tool==='style'} on:click={()=>tool=tool==='style'?'':'style'}>Voice and style</button></div>
+   {#if tool==='build'}<section class="slip wide tool" aria-label="Build up a card"><p>Choose a card you already have. One heading gives you three ways to go. The whole card fills in what is missing.</p>
+    <label>Card <select aria-label="Card" bind:value={card} on:change={()=>heading=''}><option value="">Choose a card</option>{#each byType as t}<optgroup label={label(t)}>{#each state.builds.filter(b=>b.type===t) as b (b.id)}<option value={b.id}>{b.title}</option>{/each}</optgroup>{/each}</select></label>
+    {#if building}<label>What to work on <select aria-label="What to work on" bind:value={heading}><option value="">The whole card</option>{#each building.headings as h}<option value={h.name}>{h.name}{h.empty?' (empty)':''}</option>{/each}</select></label>{/if}
+    <label>What do you want? You can leave this empty.<textarea rows="2" bind:value={wish} placeholder="Such as: something to do with a sibling"></textarea></label>
+    <button class="yes" disabled={!building||!!busy||!!state.working||!state.ready} on:click={()=>use({action:'build',card,heading,text:wish.trim()})}>{heading?'Show me three':'Build it up'}</button></section>
+   {:else if tool==='style'}<section class="slip wide tool" aria-label="Voice and style"><p>Paste a passage you like the sound of to get rules from it. Or describe what you want and choose from three.</p>
+    <label>For <select aria-label="For" bind:value={target}><option value="book">The whole book</option><option value="preset">A new scene style</option>{#if state.builds.some(b=>b.type==='character')}<optgroup label="One character’s voice">{#each state.builds.filter(b=>b.type==='character') as b (b.id)}<option value={b.id}>{b.title}</option>{/each}</optgroup>{/if}</select></label>
+    <label>A passage to learn from<textarea rows="3" bind:value={sample} placeholder="Leave this empty to get three ideas"></textarea></label>
+    <label>What do you want?<textarea rows="2" bind:value={wish} placeholder="Such as: colder, with shorter sentences"></textarea></label>
+    <button class="yes" disabled={!!busy||!!state.working||!state.ready} on:click={()=>use({action:'style',for:target,sample:sample.trim(),text:wish.trim()})}>{sample.trim()?'Find its rules':'Show me three'}</button></section>{/if}{/if}
   {#if state?.reply&&!state.working}<p class="reply">{state.reply}</p>{/if}
   {#if joining}<p class="hint">Choose the idea to join it with, or press Join again to leave it. </p>{/if}
-  {#each groups as group (group)}{#if group==='ideas'}{#if ideas.length}<div class="slips">{#each ideas as s (s.id)}
+  {#each groups as group (group)}{#if group==='edits'}{#each edits as s (s.id)}<div class="wide in"><EditSet slip={s} busy={!!busy} working={!!state?.working} act={(body,done)=>act(body,done)}/></div>{/each}{:else if group==='ideas'}{#if ideas.length}<div class="slips">{#each ideas as s (s.id)}
    <article class="slip in" class:over={over===s.id} class:on={joining===s.id||about===s.id} draggable={!busy&&!state?.working}
     on:dragstart={e=>{joining=s.id;e.dataTransfer?.setData('text/plain',s.id)}} on:dragend={()=>{joining='';over=''}} on:dragover={e=>{if(joining&&joining!==s.id){e.preventDefault();over=s.id}}} on:dragleave={()=>over=''} on:drop|preventDefault={()=>join(joining,s.id)}>
     <h2>{s.title}</h2><p>{s.body}</p>
@@ -147,6 +169,7 @@
  .row{display:flex;flex-wrap:wrap;gap:4px 6px;margin:8px 0 0 -10px;align-items:center}.row button,.slip>button{min-height:44px;border:0;background:none;border-radius:22px;padding:0 10px;font-weight:600;font-size:15px;color:var(--accent)}.row button[aria-pressed=true],.row button[aria-expanded=true]{background:var(--soft)}.row span{padding-left:10px}
  .row .kind{border:1px solid var(--line)}.row .yes,.slip>.yes{background:var(--accent);color:var(--accent-ink);padding:0 18px}.slip label{display:block;margin:10px 0}.slip select{display:block;width:100%;min-height:44px;margin-top:4px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-s)}
  .people{margin-bottom:18px}.people section{border-top:1px solid var(--line);padding:10px 0 6px;margin-top:10px}.people h3{font:600 18px/1.4 var(--serif);margin:0;display:flex;flex-wrap:wrap;gap:0 10px;align-items:center}.people .tick{display:inline-flex;gap:10px;align-items:center;min-height:44px;margin:0;cursor:pointer}.people .tick input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--accent)}.people em{font:italic 14px var(--ui);color:var(--pending-ink);margin-left:10px}.people .off{color:var(--dim)}.people .off span{text-decoration:line-through}.part-line :global(p){margin:0 0 6px}.part-line b{font:600 15px var(--ui)}.bonds{list-style:none;padding:0!important}.bonds li{font:17px/1.45 var(--serif);margin:0!important}.people .quiet{color:var(--dim);font:15px var(--ui)}
+ .tools{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:-14px 0 26px}.tools button{min-height:44px;border:1px solid var(--desk-line);border-radius:22px;background:var(--desk-fill);color:var(--desk-text);padding:0 16px;font:600 15px var(--ui)}.tools [aria-expanded=true]{background:var(--paper);color:var(--ink)}.tool{margin-bottom:26px}.tool textarea{box-sizing:border-box;display:block;width:100%;min-height:0;margin-top:4px;border:1px solid var(--line);border-radius:var(--radius-s);background:var(--paper);color:var(--ink);caret-color:var(--ink);padding:10px 12px}.tool textarea::placeholder{color:var(--dim)}.tool select{font:16px var(--ui)}.tool .yes{border:0;font:600 15px var(--ui);min-height:44px;border-radius:22px}
  .part{font:500 18px var(--ui);color:var(--desk-dim);margin:36px 0 12px}
  .quiet-link{display:block;margin:28px auto 8px;min-height:44px;border:1px solid var(--desk-line);border-radius:22px;background:var(--desk-fill);color:var(--desk-text);padding:0 20px;font-weight:600}
  details{max-width:760px;margin:10px auto 0;border-top:1px solid var(--desk-line)}summary{min-height:44px;line-height:44px;color:var(--desk-dim);font-size:15px}summary:hover{color:var(--desk-text)}.paper{background:var(--paper);color:var(--ink);border-radius:var(--radius);padding:16px 20px}.aside{list-style:none;padding:0}.aside li{padding:8px 0;border-bottom:1px solid var(--desk-line)}.aside button,.aboutline button{border:0;background:none;color:var(--desk-gold);font-weight:600;min-height:36px}
@@ -154,6 +177,6 @@
  form p{grid-column:1/-1;margin:0;color:var(--desk-dim);min-height:22px}form .problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}textarea::placeholder{color:var(--desk-dim);opacity:1}
  form>button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}form .go{background:var(--desk-gold);border-color:var(--desk-gold);color:var(--desk-gold-ink)}
- @media(max-width:600px){h1{margin-bottom:22px}}
+ @media(max-width:600px){h1{margin-bottom:22px}.tools{margin-top:0}}
  @media(prefers-reduced-motion:no-preference){main:not(.quiet) .in{animation:land .55s cubic-bezier(.2,.8,.3,1) both}@keyframes land{from{opacity:0;transform:translateY(26px) rotate(-1.5deg)}}}
 </style>

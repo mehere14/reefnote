@@ -107,7 +107,7 @@ export function changedLines(before:string,after:string){
 }
 
 /** Something on the night table. It is never part of the book until the writer keeps it as a card or a name. */
-export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review'|'found'|'voice'|'change'|'people';title:string;body:string;about?:string;from?:string[];
+export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review'|'found'|'voice'|'change'|'people'|'edits'|'loose';title:string;body:string;about?:string;from?:string[];
  clash?:string;chosen?:{card:string;was:string};sources?:{card:string;title:string;type:string;quote:string}[];
  facts?:{claim:string;quote:string;url:string;source:string;effect:'supports'|'weakens'}[];fixes?:string[];web?:WebAnswer;
  /** A beat in pencil on the board. `lane` is a card, and a chapter that does not exist yet has only a title. */
@@ -116,16 +116,28 @@ export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'
  /** The stack. `found` is every line about one thing. `change` is one scene or card, before and after. `voice` is a rewrite still working down the pile. */
  batch?:string;target?:string;before?:string;after?:string;whole?:boolean;swaps?:Swap[];found?:FoundLine[];decision?:boolean;queue?:string[];
  /** People told at the night table, and the links between them. `saved` is what a Keep made, so Undo can take back that and no more. */
- people?:Person[];bonds?:Bond[];already?:string[];saved?:{cards:{id:string;title:string;body:string}[];bodies:{id:string;title:string;before:string;after:string}[];links:string[]}};
+ people?:Person[];bonds?:Bond[];already?:string[];saved?:{cards:{id:string;title:string;body:string;subtype?:string}[];bodies:{id:string;title:string;before:string;after:string}[];links:string[];
+   edits?:{id:string;title:string;before:CardText;after:CardText}[];/** Who each link in `links` was from, in the same order. */made?:{from:string;label:string}[];/** Links a Keep took the place of. */dropped?:{from:string;to:string;label:string}[]};
+ /** Changes to cards that wait for a yes. With `choice`, only one of them can be ticked. */
+ edits?:Edit[];choice?:boolean;
+ /** Loose ends across the book, and whether a set of lines came from looking for contradictions. */
+ ends?:LooseEnd[];contradictions?:boolean;beatKind?:string|null};
+type CardText={body:string;fields:Record<string,string>};
+/** One change to one card. `was` is the text a replacement takes the place of, so a card changed meanwhile is noticed. */
+export type Edit={card?:string;title:string;type:string;part:'body'|'section'|'opens'|'closes'|'link'|'card';heading:string;text:string;was:string;how:'add'|'replace'|'merge';label?:string;to?:string;why?:string;yours:boolean;off?:boolean};
+export type SceneNow={plan:boolean;pov:string;present:string[];place:string;features:string[];chapter:string;opens:string;closes:string;style:string};
+export type LooseEnd={card:string;title:string;quote:string;kind:'setup'|'question'|'escape';state:'open'|'paid'|'unearned';why:string;ideas:{title:string;what:string;scene:string;pinned?:boolean}[]};
+/** What a beat does in the story. An escape has fields of its own in the story bible, so it is not made here. */
+export const beatKinds=['setup','payoff','reveal','reversal','confrontation','decision','betrayal','loss','reunion','breather','cliffhanger'] as const;
 /** `card` is set when they are in the book already. A part with no heading is the summary. `yours` means the writer said it. */
 export type Person={name:string;type:'character'|'group';card?:string;off?:boolean;parts:{heading:string;text:string;yours:boolean;off?:boolean}[]};
 export type Bond={from:string;label:string;to:string;fromCard?:string;toCard?:string;yours:boolean;off?:boolean};
 export type Swap={find:string;replace:string;why:string;off?:boolean};
-export type FoundLine={card:string;title:string;type:string;quote:string;says:string;odd:boolean};
+export type FoundLine={card:string;title:string;type:string;quote:string;says:string;odd:boolean;/** The line it cannot be true alongside. */against?:{card:string;title:string;type:string;quote:string}};
 /** Google's answer, shown as given. A part with no source is Google's word alone. */
 export type WebAnswer={parts:{text:string;sources:number[]}[];sources:{title:string;url:string}[];suggestions:string};
 export type BeatNote={beat:string;about:string;verdict:'weak'|'strong';why:string;fix:string};
-export type BoardBeat={id:string;title:string;body:string;lane:string|null;chapter:string;scene:{id:string;title:string}|null;pencil:boolean;written:boolean;note?:BeatNote};
+export type BoardBeat={id:string;title:string;body:string;lane:string|null;chapter:string;scene:{id:string;title:string}|null;pencil:boolean;written:boolean;kind?:string;note?:BeatNote};
 /** A plot pulled out of old chats. Points are numbered from 1, and paragraphs name the ones they came from. */
 export type PulledPlot={paragraphs:{text:string;from:number[]}[];points:{text:string;quote:string;chat:string;date:number}[];left:{point:number;why:string}[];unread:number};
 const letters=(name:string)=>name.normalize('NFD').toLowerCase().replace(/[^\p{L}]/gu,'');
