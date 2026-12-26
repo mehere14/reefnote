@@ -359,8 +359,8 @@ if(path[0]==='novels'&&path[2]==='chats'){
  }
  if(method==='GET'){
   const scopes=e.url.searchParams.get('scopes')?.split(',').slice(0,500);
-  // The current chat of each of these cards, last used first.
-  if(scopes)return json(db.prepare('SELECT c.scope,coalesce((SELECT max(m.created_at) FROM messages m WHERE m.chat_id=c.id),c.created_at) at FROM chats c WHERE c.novel_id=? AND c.archived_at IS NULL AND c.scope IN (SELECT value FROM json_each(?)) ORDER BY at DESC,c.rowid DESC').all(novel,JSON.stringify(scopes)));
+  // The current chat of each of these cards, last answered first. A message that was stopped before its answer does not count.
+  if(scopes)return json(db.prepare("SELECT c.scope,(SELECT max(m.created_at) FROM messages m WHERE m.chat_id=c.id AND m.role='assistant') at FROM chats c WHERE c.novel_id=? AND c.archived_at IS NULL AND c.scope IN (SELECT value FROM json_each(?)) ORDER BY at DESC NULLS LAST,c.rowid DESC").all(novel,JSON.stringify(scopes)));
   const scope=e.url.searchParams.get('scope');
   if(scope)return json(db.prepare("SELECT c.*, (SELECT substr(m.text,1,180) FROM messages m WHERE m.chat_id=c.id AND m.role='user' ORDER BY m.created_at,m.rowid LIMIT 1) AS preview, (SELECT count(*) FROM messages m WHERE m.chat_id=c.id) AS message_count FROM chats c WHERE c.novel_id=? AND c.scope=? AND c.archived_at IS NOT NULL ORDER BY c.archived_at DESC,c.rowid DESC").all(novel,scope));
   return json(db.prepare('SELECT * FROM chats WHERE novel_id=? ORDER BY created_at DESC,rowid DESC').all(novel));

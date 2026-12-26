@@ -19,7 +19,7 @@ await api('settings','PUT',{provider:'openai',baseUrl:`http://127.0.0.1:${model.
 const {novel}=await api('novels','POST',{title:'The Ninth Bell'}),root='novels/'+novel.id;
 const add=async(type,title,parentId)=>(await api(root+'/cards','POST',{type,title,body:'',parentId})).card;
 // A chapter and its only scene often share a name, which is what made the two chats hard to tell apart.
-const chapter=await add('chapter','The count'),scene=await add('scene','The count',chapter.id),other=await add('scene','Under the perch',chapter.id);
+const chapter=await add('chapter','The count'),scene=await add('scene','The count',chapter.id),other=await add('scene','Under the perch',chapter.id),beat=await add('beat','The count',scene.id);
 await api('cards/'+scene.id+'/prose','PUT',{text:'Ines counted nine.',baseRev:(await api('cards/'+scene.id+'/prose')).rev});
 const browser=await chromium.launch({channel:'chrome',headless:true}),problems=[];
 const p=await (await browser.newContext({viewport:{width:1360,height:860}})).newPage();p.setDefaultTimeout(9000);
@@ -58,6 +58,18 @@ try{
   await open(chapter);await p.getByText('What is this chapter for?').waitFor();assert.equal(await shows(),'Chapter chat · The count');
   await open(scene);await p.getByText('She would wait, I think.').waitFor();assert.equal(await shows(),'Scene chat · The count');
   assert.deepEqual(await picker.locator('option').allTextContents(),['Scene chat · The count','Chapter chat · The count']);
+ });
+ await step('a beat opens on the chat of its scene, and can be talked about there',async()=>{
+  await open(beat);await p.getByText('She would wait, I think.').waitFor();assert.equal(await shows(),'Scene chat · The count');
+  await box.fill('Is this beat too long?');await send();await p.getByText('Is this beat too long?').first().waitFor();await p.getByText('the lamp is the reason').nth(1).waitFor();
+  assert.equal((await api(`${root}/messages?scope=${scene.id}`)).length,6);
+ });
+ await step('chat history points to the other chats on the page',async()=>{
+  await picker.selectOption({label:'Chapter chat · The count'});await p.getByText('What is this chapter for?').waitFor();
+  await p.getByRole('button',{name:'Chat history'}).click();await p.getByText('No earlier chats here yet.').waitFor();
+  await p.screenshot({path:shots+'/bible-history.png'});
+  await p.locator('.history-panel').getByRole('button',{name:/Scene chat · The count/}).click();await p.getByText('She would wait, I think.').waitFor();
+  assert.equal(await shows(),'Scene chat · The count');
  });
  await step('Write has what was said in Story bible',async()=>{
   await p.goto(`${base}/n/${novel.id}/desk?scene=${scene.id}`);await p.getByText('And why is the lamp lit?').waitFor();

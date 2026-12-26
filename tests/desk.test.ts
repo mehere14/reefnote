@@ -396,7 +396,7 @@ it('writes a new version from the plan and the talk, without the old one in fron
  await b.act({action:'version',scene:b.scene.id,id:back.versions[0].id});expect((await b.state()).draft.text).toBe('Salt.\n\nOars.');
  expect((await b.act({action:'keep',id:(await b.state()).draft.id})).status).toBe(200);expect(await b.prose()).toBe('Salt.\n\nOars.');
 });
-it('shows the Write chat in Story bible, and says which chat was used last',async()=>{
+it('shows the Write chat in Story bible, and says which chat was answered last',async()=>{
  const b=await book(['Bell']);await b.act({action:'write',scene:b.scene.id,text:'Write it.'});await b.finish();
  const chapter=(await json('GET','cards/'+b.scene.id)).body.ancestors.find((a:any)=>a.type==='chapter').id;
  const used=async()=>(await json('GET',`novels/${b.novel}/chats?scopes=${chapter},${b.scene.id}`)).body.map((c:any)=>c.scope);
@@ -405,5 +405,10 @@ it('shows the Write chat in Story bible, and says which chat was used last',asyn
  expect(body.at(-1)).toMatchObject({role:'assistant',note:'Wrote the scene, in pencil.',text:expect.stringContaining('ninth bell')});
  expect(body[0]).not.toHaveProperty('note');
  await new Promise(r=>setTimeout(r,5));await json('POST',`novels/${b.novel}/chats`,{scope:chapter});
+ // A chat with no answer yet, such as a stopped draft, does not take over from the talk in Write.
+ expect(await used()).toEqual([b.scene.id,chapter]);
+ const turn=(await json('POST',`novels/${b.novel}/turns`,{scope:chapter,flow:'card_chat',text:'What is this for?'})).body.turnId;
+ expect(await used()).toEqual([b.scene.id,chapter]);
+ db.prepare("INSERT INTO messages(id,novel_id,scope,role,text,turn_id,created_at) VALUES('answer',?,?,'assistant','A turn.',?,?)").run(b.novel,chapter,turn,Date.now()+5);
  expect(await used()).toEqual([chapter,b.scene.id]);
 });
