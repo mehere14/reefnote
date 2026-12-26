@@ -328,8 +328,42 @@ try{
   assert.equal(await k.evaluate(()=>document.getAnimations().filter(a=>a.playState==='running').length),0,'Something still moves');
   await still.close();current=p;
  });
+ await step('the chat on the right, at any width',async()=>{
+  const s=await context.newPage();listen(s,'split');const box=q=>s.locator(q).boundingBox(),divider=s.getByRole('separator',{name:'Chat width'});
+  const overlap=()=>s.evaluate(()=>{const b=q=>[...document.querySelectorAll(q)].map(e=>e.getBoundingClientRect()).filter(r=>r.width&&r.height);const parts=['main > header','.sheet','.edge:not(.right)','.edge.right','.chat','main > form'].flatMap(b);return parts.some((x,i)=>parts.some((y,j)=>j>i&&x.left<y.right-1&&y.left<x.right-1&&x.top<y.bottom-1&&y.top<x.bottom-1))});
+  await s.goto(desk);await button('Keep this scene',s).waitFor();await s.waitForTimeout(700);
+  const threads=async where=>{const names=await s.locator('.edge .slip[id]').evaluateAll(list=>list.map(e=>e.id));let drawn=0;for(const id of names){await s.evaluate(id=>document.querySelector('.sheet [data-tie~="'+id.slice(5)+'"]')?.scrollIntoView({block:'center'}),id);await s.locator('#'+id).scrollIntoViewIfNeeded();await s.locator('#'+id).hover();await s.waitForTimeout(80);drawn+=await s.locator('.threads path').count()}assert(drawn>=2,'Only '+drawn+' threads '+where);return drawn};
+  for(const [width,height] of [[1680,945],[1360,860],[1180,800],[1000,700]]){
+   await s.setViewportSize({width,height});await s.waitForTimeout(150);
+   const bar=await box('main > header'),chat=await box('.chat'),form=await box('main > form'),page=await box('.sheet');
+   assert(await fits(s),'Sideways scrolling at '+width);assert(!await overlap(),'Something overlaps at '+width);
+   assert(Math.abs(chat.y-bar.y-bar.height)<2&&Math.abs(form.y+form.height-height)<2&&Math.abs(chat.x+chat.width-width)<2,'The chat is not full height on the right at '+width);
+   assert(page.width>=320&&page.height>200,'The page is too small at '+width+': '+JSON.stringify(page));
+   await threads('at '+width);await s.screenshot({path:shots+'/30-both-'+width+'.png'});
+  }
+  await s.setViewportSize({width:1360,height:860});
+  // Drag it, and find it the same after coming back.
+  const d=await divider.boundingBox(),before=(await box('.chat')).width;
+  await s.mouse.move(d.x+7,400);await s.mouse.down();await s.mouse.move(d.x-140,420,{steps:8});await s.mouse.up();
+  const wider=(await box('.chat')).width;assert(Math.abs(wider-before-147)<4,'Dragged from '+before+' to '+wider);await threads('beside a wide chat');await s.screenshot({path:shots+'/31-wide-chat.png'});
+  await s.mouse.move(700,400);await divider.focus();await s.keyboard.press('ArrowRight');assert(Math.abs((await box('.chat')).width-wider+32)<2);
+  await s.reload();await button('Keep this scene',s).waitFor();assert(Math.abs((await box('.chat')).width-wider+32)<2,'The width was forgotten');
+  await divider.focus();await s.keyboard.press('End');assert(Math.abs((await box('.chat')).width-320)<16);await s.keyboard.press('Home');assert((await box('.sheet')).width>=320);assert(!await overlap());await threads('beside the widest chat');await s.screenshot({path:shots+'/32-narrow-page.png'});
+  await divider.dblclick();assert(Math.abs((await box('.chat')).width-before)<2,'A double click does not reset it');
+  // One side alone, and the place in the scene kept.
+  await s.locator('.sheet').evaluate(e=>e.scrollTop=500);
+  await button('Chat',s).click();assert.equal(await s.locator('.sheet').isVisible(),false);assert(!await overlap());await s.screenshot({path:shots+'/33-chat-only.png'});
+  await button('Scene',s).click();assert.equal(await s.locator('.chat').isVisible(),false);await s.waitForTimeout(100);assert(Math.abs(await s.locator('.sheet').evaluate(e=>e.scrollTop)-500)<3,'The place in the scene was lost');
+  assert(!await overlap());await threads('with the page alone');await s.screenshot({path:shots+'/34-scene-only.png'});
+  await s.reload();await button('Keep this scene',s).waitFor();assert.equal(await s.locator('.chat').isVisible(),false,'The view was forgotten');
+  // A question asked from the page alone opens the chat for its answer.
+  await ask('Is that enough?',s);await s.locator('.said.reefnote').last().waitFor();assert(await s.locator('.sheet').isVisible());await button('Update scene',s).waitFor({timeout:20000});
+  await s.reload();await button('Keep this scene',s).waitFor();assert.equal(await s.locator('.chat').isVisible(),false,'Opening by itself was remembered');
+  await button('Both',s).click();await s.close();current=p;
+ });
  await step('on a phone',async()=>{
   const phone=await browser.newContext({...devices['iPhone 13'],defaultBrowserType:undefined}),m=await phone.newPage();listen(m,'phone');
+  const steady=()=>m.evaluate(async()=>{let worst=0;for(let i=0;i<60;i++){await new Promise(requestAnimationFrame);const h=document.querySelector('main > header').getBoundingClientRect(),f=document.querySelector('main > form').getBoundingClientRect();worst=Math.max(worst,Math.abs(h.top),Math.abs(f.bottom-innerHeight))}return worst});
   await m.goto(desk);await button('Keep this scene',m).waitFor();
   assert(await fits(m),'Sideways scrolling on a phone');
   await m.screenshot({path:shots+'/7-phone.png'});
@@ -351,14 +385,19 @@ try{
   await box.tap();await kb.evaluate(()=>keyboard(300));assert.equal(await foot(),0,'The keyboard covers the message box');
   await kb.evaluate(()=>keyboard(300,120));assert.equal(await foot(),0,'The message box is lost when the page pans');
   await kb.evaluate(()=>{keyboard(0);document.activeElement.blur()});assert.equal(await foot(),0,'The message box stays in the air');await kb.close();
-  // The chat starts folded on a phone, opens for an answer, and stays inside the screen.
-  assert.equal(await m.locator('.thread').count(),0);await m.getByLabel('Talk to the Co-writer').fill('Would she wait?');await button('Send',m).tap();
-  await button('Update scene',m).waitFor({timeout:20000});await m.waitForTimeout(300);await m.screenshot({path:shots+'/20-phone-chat.png'});assert(await fits(m),'Sideways scrolling with the chat');
-  const tall=await m.evaluate(()=>document.querySelector('main > form').getBoundingClientRect().height/innerHeight);assert(tall<.62,'The chat takes '+tall+' of a phone');
-  await button('Hide the chat',m).tap();
+  // The chat starts out of sight on a phone and opens for an answer.
+  assert.equal(await m.locator('.thread').isVisible(),false);await m.getByLabel('Talk to the Co-writer').fill('Would she wait?');const place=await m.evaluate(()=>scrollY);await button('Send',m).tap();
+  await button('Stop',m).waitFor();const sway=await steady();assert(sway<2,'The bars move by '+sway+' during an answer');
+  await button('Update scene',m).waitFor({timeout:20000});await m.waitForTimeout(300);assert(await m.evaluate(()=>{const l=[...document.querySelectorAll('.said')].at(-1).getBoundingClientRect(),f=document.querySelector('main > form').getBoundingClientRect();return l.bottom<=f.top+1&&l.bottom>f.top-60}),'The answer is not just above the message box');await m.screenshot({path:shots+'/20-phone-chat.png'});assert(await fits(m),'Sideways scrolling with the chat');
+  assert.equal(await m.locator('.sheet').isVisible(),false,'A phone shows one side at a time');
+  const tall=await m.evaluate(()=>document.querySelector('main > form').getBoundingClientRect().height/innerHeight);assert(tall<.3,'The message box takes '+tall+' of a phone');
+  // The scene comes back where it was left, and the chat is one tap away.
+  await button('Scene',m).tap();await m.locator('.sheet').waitFor();await m.waitForTimeout(100);assert.equal(await m.locator('.thread').isVisible(),false);
+  const now=await m.evaluate(()=>scrollY);assert(Math.abs(now-place)<3,'The scene came back at '+now+', not '+place);
+  await m.setViewportSize({width:360,height:664});assert(await fits(m),'Too wide for a small phone');assert(await m.evaluate(()=>[...document.querySelectorAll('main > form button')].every(b=>{const r=b.getBoundingClientRect();return b.scrollWidth<=b.clientWidth+1&&r.left>=0&&r.right<=innerWidth})),'The buttons do not fit a small phone');await m.screenshot({path:shots+'/21-small-phone.png'});await m.setViewportSize({width:390,height:664});
   pace=4;await m.getByLabel('Talk to the Co-writer').fill('Once more, slower.');await button('Send',m).tap();
   await m.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>900);
-  const drift=await m.evaluate(async()=>{let worst=0;for(let i=0;i<60;i++){await new Promise(requestAnimationFrame);const h=document.querySelector('main > header').getBoundingClientRect(),f=document.querySelector('main > form').getBoundingClientRect();worst=Math.max(worst,Math.abs(h.top),Math.abs(f.bottom-innerHeight))}return worst});
+  const drift=await steady();
   assert(drift<2,'The bars move by '+drift+' while it writes');
   await m.screenshot({path:shots+'/8-phone-writing.png'});
   assert(await fits(m),'Sideways scrolling while writing');

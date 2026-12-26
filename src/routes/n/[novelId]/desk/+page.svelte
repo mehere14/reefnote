@@ -13,6 +13,9 @@
  import DeskNav from '$lib/components/DeskNav.svelte';
  import {places} from '$lib/places';
  import {keepUnsent,unsent} from '$lib/unsent';
+ import {keepSplit,splitView,splitWidth,type SplitView} from '$lib/split';
+ import SplitViews from '$lib/components/SplitViews.svelte';
+ import SplitDivider from '$lib/components/SplitDivider.svelte';
  import DeskReader from '$lib/components/DeskReader.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
 
@@ -28,7 +31,7 @@
  let brought:{id:string;type:string;title:string;line:string}[]=[];
  let lit='',flash='',saved=false,clash='',reading=false,opened:any=null,openedDialog:HTMLDialogElement|undefined,chats:any[]|null=null;
  let job='',forks:Fork[]=[],notes:Note[]=[],strikes:Strike[]=[],editing:string|null=null,at=-1,why='',whyOpen=false;
- let talking='',answer='',mine='',chatOpen=true,thread:HTMLElement|undefined;
+ let talking='',answer='',mine='',asked='',thread:HTMLElement|undefined,view:SplitView='both',chatWide=0,atEnd=true,resting:Partial<Record<'page'|'chat',number>>={};
  let source:EventSource|undefined,sheet:HTMLElement|undefined,desk:HTMLElement|undefined,sideL:HTMLElement|undefined,sideR:HTMLElement|undefined;
  let follow=true,threads:{id:string;d:string}[]=[],wide=true,calm=false,dead=false,timers:ReturnType<typeof setTimeout>[]=[],flashTimer:ReturnType<typeof setTimeout>|undefined;
 
@@ -87,7 +90,7 @@
   if(dead)return;
   // The finished answer comes with the chat, so the one still on screen goes in the same moment.
   if(!data.talking)talking=answer=mine='';
-  state=data;clash='';
+  state=data;clash=asked='';
   if(data.draft?.mood)mood=data.draft.mood;
   const live=data.turn&&['writing','structuring'].includes(data.turn.status);
   if(live)watch(data.turn!.id);
@@ -96,7 +99,7 @@
   await tick();place();bottom();
  }
  async function open(id:string){
-  stop();talking=answer=mine='';text='';log=[];editing=null;at=-1;status='';problem='';saved=false;follow=true;mood='calm';known=new Set();chats=null;
+  stop();talking=answer=mine=asked='';text='';log=[];editing=null;at=-1;status='';problem='';saved=false;follow=true;mood='calm';known=new Set();chats=null;
   await run('Opening the scene…',async()=>{
    await load(id);
    replaceState('?scene='+id,{});
@@ -122,6 +125,7 @@
  /** An answer in words. The page stays as it is while it comes in. */
  function hear(id:string){
   stop();talking=id;answer='';problem='';status='Thinking about your scene';
+  if(view==='page')show(wide?'both':'chat');
   if(!mine)mine=[...state?.chat?.said||[]].reverse().find(m=>m.who==='you')?.text||'';
   if(state?.chat&&state.chat.said.at(-1)?.text===mine)state.chat.said=state.chat.said.slice(0,-1);
   const words=mine,es=source=new EventSource('/api/turns/'+id+'/stream');
@@ -140,10 +144,25 @@
   on('error',d=>{if(d===undefined){status='Lost the connection. It is still answering, and this page will catch up';return}void over(d.message||'Something went wrong. Try again.')});
  }
  /** New words are followed, unless the writer has scrolled up to read. */
- function bottom(gently=false){if(thread&&(!gently||thread.scrollHeight-thread.scrollTop-thread.clientHeight<140))thread.scrollTop=thread.scrollHeight}
+ function bottom(gently=false){
+  const s=wide?thread:view==='chat'?document.scrollingElement:null;
+  if(s&&(!gently||s.scrollHeight-s.scrollTop-s.clientHeight<(wide?140:280)))s.scrollTop=s.scrollHeight;
+ }
+ /** Shows the scene, the chat or both. Each side comes back where it was left. */
+ function show(to:SplitView){
+  if(to===view)return;
+  const s=scroller();
+  if(view!=='chat'&&s)resting.page=s.scrollTop;
+  const fresh=view==='page';
+  view=to;
+  void tick().then(()=>{const back=scroller();if(to!=='chat'&&back&&resting.page!==undefined&&!(writing&&follow))back.scrollTop=resting.page;if(to!=='page'&&(fresh||!wide))bottom();place()});
+ }
+ /** Only what the writer picks is remembered, not a side that opened by itself. */
+ function choose(to:SplitView){show(to);keepSplit('desk',wide?{view:to}:{small:to})}
 
  function watch(id:string){
   stop();talking=answer=mine='';writing=true;status='Gathering what this scene needs';saved=false;job=id;editing=null;at=-1;
+  if(view==='chat')show(wide?'both':'page');
   const es=source=new EventSource('/api/turns/'+id+'/stream');
   const on=(name:string,fn:(data:any)=>void)=>es.addEventListener(name,e=>{if(source!==es)return;const raw=(e as MessageEvent).data;fn(raw===undefined?undefined:JSON.parse(raw))});
   // Joining, or joining again after a lost connection, replays the job from its start.
@@ -158,6 +177,7 @@
   on('fork',f=>{
    forks=[...forks.filter(x=>x.id!==f.id),f];
    status=f.answer?'Going on with: '+f.answer:'It needs one choice from you before it goes on';
+   if(!f.answer&&view==='chat')show(wide?'both':'page');
    if(!f.answer&&follow)void tick().then(toEnd);
   });
   on('strike',h=>{strikes=[...strikes,h];if(text.includes(h.line))text=text.replace(h.line,()=>h.new);status='Changed a line that broke a rule of yours';log=[...log,'Changed a line for your rule: '+h.rule]});
@@ -187,7 +207,7 @@
   const words=(passage?why:said).trim(),cards=brought.map(c=>c.id),target=scene.id;
   if(writing){if(words)await tellIt(words);return}
   if(written&&!words&&!update)return;
-  if(written&&!passage&&!update){mine=words;chatOpen=true;void tick().then(()=>bottom())}
+  if(written&&!passage&&!update){mine=words;void tick().then(()=>bottom())}
   await run(update?'Getting ready…':written?'Reading what you said…':'Getting ready…',async()=>{
    let sent;
    try{sent=await api(path,'POST',{action:update?'update':passage?'revise':written?'say':'write',scene:target,...(update?{}:{text:words}),cards,...(passage?{passage}:{})})}catch(e){mine='';throw e}
@@ -197,6 +217,7 @@
    follow=!change;
    why='';whyOpen=false;text=change?onPage:'';arrived=0;read=[];mood='calm';log=update?[]:words?['You asked: '+words]:[];
    watch(turnId);
+   asked=words||(update?'Update the scene from our chat.':'');void tick().then(()=>bottom());
   });
  }
  const tellIt=(words:string,fork?:string)=>run('Passing that on…',async()=>{
@@ -247,17 +268,26 @@
 
  /** Beside its cards the page scrolls by itself. On a phone everything scrolls together. */
  const scroller=()=>wide?sheet:document.scrollingElement as HTMLElement|null;
- const toEnd=()=>{const s=scroller();if(s&&follow)s.scrollTop=s.scrollHeight};
+ const toEnd=()=>{const s=view==='chat'?null:scroller();if(s&&follow)s.scrollTop=s.scrollHeight};
  const toTop=()=>{const s=scroller();if(s)s.scrollTop=0};
  const tieFor=(id:string)=>sheet?.querySelector(`[data-tie~="${id}"]`);
  /** Threads run only between things that are both on screen. */
  function place(){
-  if(!desk||!sheet||!wide){threads=[];return}
+  if(!desk||!sheet||!wide||view==='chat'){threads=[];return}
   const box=sheet.getBoundingClientRect(),origin=desk.getBoundingClientRect(),active=new Set([lit,flash].filter(Boolean));
   threads=[...active].flatMap(id=>{
    const card=document.getElementById('card-'+id)?.getBoundingClientRect(),line=tieFor(id)?.getClientRects()[0];
    const side=document.getElementById('card-'+id)?.closest('.edge')?.getBoundingClientRect();
-   if(!card||!line||!side||line.top<box.top||line.bottom>box.bottom||card.top+24<side.top||card.top+24>side.bottom)return [];
+   if(!card||!line||!side||line.top<box.top||line.bottom>box.bottom)return [];
+   // In a narrow window the cards sit above and below the page, so the thread runs down or up instead of across.
+   const over=side.bottom<=box.top+1,under=side.top>=box.bottom-1;
+   if(over||under){
+    const x=card.left+Math.min(28,card.width/2);
+    if(x<side.left||x>side.right)return [];
+    const x1=x-origin.left,x2=line.left+Math.min(28,line.width/2)-origin.left,y1=(over?card.bottom:card.top)-origin.top,y2=(over?line.top:line.bottom)-origin.top,m=(y1+y2)/2;
+    return [{id,d:`M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${y2}`}];
+   }
+   if(card.top+24<side.top||card.top+24>side.bottom)return [];
    const fromLeft=card.left<line.left;
    const x1=(fromLeft?card.right:card.left)-origin.left,x2=(fromLeft?line.left:line.right)-origin.left,y1=card.top+24-origin.top,y2=line.top+line.height/2-origin.top,m=(x1+x2)/2;
    return [{id,d:`M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`}];
@@ -271,7 +301,7 @@
  }
  function scrolled(){
   const s=scroller();
-  if(s&&writing)follow=s.scrollHeight-s.scrollTop-s.clientHeight<90;
+  if(s&&writing&&view!=='chat')follow=s.scrollHeight-s.scrollTop-s.clientHeight<90;
   place();
  }
  $: if(left||changes)void tick().then(()=>{if(!dead)place()});
@@ -281,8 +311,11 @@
  $: keepUnsent(novel,'desk',said);
  onMount(()=>{
   const width=matchMedia(phone),motion=matchMedia('(prefers-reduced-motion:reduce)');
-  const fit=()=>{wide=!width.matches;calm=motion.matches;place()};
-  fit();chatOpen=wide;width.addEventListener('change',fit);motion.addEventListener('change',fit);
+  const fit=()=>{const was=wide;wide=!width.matches;calm=motion.matches;if(was!==wide)view=splitView('desk',wide);place()};
+  chatWide=splitWidth('desk');wide=!width.matches;view=splitView('desk',wide);fit();
+  // Anything that changes the size of the page moves the threads: the divider, the window, or cards arriving.
+  const sized=new ResizeObserver(()=>{place();if(wide&&atEnd)bottom()});if(sheet)sized.observe(sheet);if(thread)sized.observe(thread);
+  width.addEventListener('change',fit);motion.addEventListener('change',fit);
   const query=$page.url.searchParams;
   void run('Opening your scene…',async()=>{
    await load(query.get('scene'));
@@ -290,7 +323,7 @@
    const card=query.get('card');
    if(card){const found=(await api('/cards/'+card)).card;if(found.novel_id===novel){brought=[{id:found.id,type:found.type,title:found.title,line:found.body.split('\n').find((l:string)=>l.trim()&&!l.startsWith('#'))||''}];status='“'+found.title+'” will be read with your next request.'}}
   });
-  return()=>{width.removeEventListener('change',fit);motion.removeEventListener('change',fit)};
+  return()=>{sized.disconnect();width.removeEventListener('change',fit);motion.removeEventListener('change',fit)};
  });
  // Words being edited in the pencil version live only on this page until Done editing.
  beforeNavigate(n=>{if(editing!==null&&editing!==(draft?.text||'')&&(n.type==='leave'||!confirm('Leave without saving your edits to this scene?')))n.cancel()});
@@ -301,13 +334,14 @@
 <svelte:window on:resize={place} on:scroll={scrolled}/>
 
 <DeskRoom mood={room} {quiet}/>
-<main class="desk desk-page" class:quiet bind:this={desk} use:deskBars>
+<main class="desk desk-page show-{view}" class:quiet bind:this={desk} use:deskBars style:--chat-wide={chatWide?chatWide+'px':null}>
  <DeskNav {novel} at="desk" title={state?.novel.title||''} cards={scene?'/n/'+novel+'/chapters/'+scene.id:'/n/'+novel+'/chapters'}>{#if scene}<button disabled={!!busy} on:click={newChat}>New chat</button>{/if}<button disabled={!state} on:click={()=>reading=true}>Read the book</button>
   <svelte:fragment slot="pick">{#if state?.scenes.length}<label class="scene"><span class="sr">Scene</span><select value={scene?.id} disabled={!!busy} on:change={e=>open(e.currentTarget.value)}>
    <SceneOptions scenes={state.scenes} plots={state.plots} name={s=>(s.chapter?s.chapter+' · ':'')+s.title+(s.pencil?' (in pencil)':s.words?'':' (not written)')}/>
   </select></label>{/if}</svelte:fragment>
  </DeskNav>
 
+ <div class="stage"><div class="spread">
  <aside class="edge" bind:this={sideL} on:scroll={place} aria-label="What it read">
   {#if brought.length||left.length}<h2>From your book</h2>{/if}
   {#each brought.filter(b=>!left.some(c=>c.id===b.id)) as c (c.id)}
@@ -338,7 +372,7 @@
        <button aria-expanded={whyOpen} on:click={()=>whyOpen=!whyOpen}>Tell it why</button>
        {#if whyOpen}<form class="why" on:submit|preventDefault={()=>send(false,raw[p])}><input aria-label="What is wrong with this paragraph?" placeholder="What is wrong with it?" bind:value={why}/><button class="yes" disabled={!!busy||!why.trim()}>Rewrite it</button></form>{/if}
       </div>{/if}{/if}</div>{/each}{/if}
-    {#if asking}{@const q=asking}<div class="fork" role="group" aria-label="A choice for you"><b>{q.question}</b><div>{#each q.options as option}<button disabled={!!busy} on:click={()=>tellIt(option,q.id)}>{option}</button>{/each}</div><small>Or answer in your own words below.</small></div>{/if}
+    {#if asking}{@const q=asking}<div class="fork" role="group" aria-label="A choice for you"><b>{q.question}</b><div>{#each q.options as option}<button disabled={!!busy} on:click={()=>tellIt(option,q.id)}>{option}</button>{/each}</div><small>Or answer in your own words in the message box.</small></div>{/if}
     {#if writing}{#each notes as n}<p class="note pin">Your note: {n.text}</p>{/each}{/if}
     {#if writing&&!text&&!asking}<p class="note">The first lines are on their way.</p>{/if}
     {#if !writing&&!blocks.length&&editing===null}<p class="note">Nothing written yet.</p>{/if}
@@ -389,16 +423,21 @@
   {#if waiting>3}<button class="all" disabled={!!busy} on:click={keepAll}>Keep all {waiting}</button>{/if}
  </aside>
 
+ </div></div>
+
+ {#if wide&&view==='both'}<SplitDivider bind:width={chatWide} onDone={w=>keepSplit('desk',{width:w})}/>{/if}
+ <section class="chat" aria-label="Your chat about this scene">
+  {#if wide}<header><h2>Chat</h2><SplitViews {view} page="Scene" onChoose={choose}/></header>{/if}
+  <div class="thread" bind:this={thread} on:scroll={()=>{if(thread)atEnd=thread.scrollHeight-thread.scrollTop-thread.clientHeight<40}} role="log" tabindex="-1">
+   {#each chat as m (m.id)}<div class="said {m.who}">{#if m.who==='reefnote'}<Markdown text={m.text}/>{:else}<p>{m.text}</p>{/if}{#if m.told}<ul>{#each m.told as t}<li>{t}</li>{/each}</ul>{/if}{#if m.problem&&m.problem!=='Stopped.'}<small>{m.problem}</small>{:else if m.problem}<small>You stopped this.</small>{/if}</div>{/each}
+   {#if mine||asked}<div class="said you"><p>{mine||asked}</p></div>{/if}
+   {#if talking&&answer}<div class="said reefnote"><Markdown text={answer}/></div>{/if}
+   {#if state&&scene&&!chat.length&&!mine&&!asked&&!writing}<p class="empty">{written?'Ask about this scene, think an idea through, or say what to change. Talking never changes the scene. Update scene does, once you have decided.':'Say how you want this scene, or just press Write. Once it is written, you can talk about it here.'}</p>{/if}
+  </div>
+ </section>
+
  <form class="talk" on:submit|preventDefault={()=>send()}>
-  <p class="status" role="status">{busy||status}</p>
-  {#if !writing&&editing===null&&written&&(chat.length||mine)}<section class="chat" aria-label="Your chat about this scene">
-   <button type="button" class="fold" aria-expanded={chatOpen} on:click={()=>{chatOpen=!chatOpen;void tick().then(()=>bottom())}}>{chatOpen?'Hide the chat':'Show the chat'}</button>
-   {#if chatOpen}<div class="thread" bind:this={thread} role="log" tabindex="-1">
-    {#each chat as m (m.id)}<div class="said {m.who}">{#if m.who==='reefnote'}<Markdown text={m.text}/>{:else}<p>{m.text}</p>{/if}{#if m.told}<ul>{#each m.told as t}<li>{t}</li>{/each}</ul>{/if}{#if m.problem&&m.problem!=='Stopped.'}<small>{m.problem}</small>{:else if m.problem}<small>You stopped this.</small>{/if}</div>{/each}
-    {#if mine}<div class="said you"><p>{mine}</p></div>{/if}
-    {#if talking&&answer}<div class="said reefnote"><Markdown text={answer}/></div>{/if}
-   </div>{/if}
-  </section>{/if}
+  <div class="top"><p class="status" role="status">{busy||status}</p>{#if scene&&(!wide||view==='page')}<SplitViews {view} {wide} page="Scene" onChoose={choose}/>{/if}</div>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   <textarea rows="1" aria-label="Talk to the Co-writer" placeholder={asking?'Or answer in your own words':writing?wide?'Add a note. It is used from the next beat':'Add a note':written?wide?'Ask, change something, or say “write it fresh”':'Ask, change, or “write it fresh”':wide?'Say how you want this scene, or just press Write':'How should it go?'} bind:value={said} disabled={!scene||editing!==null} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
   <div class="acts">{#if writing}<button type="button" disabled={!!busy} on:click={halt}>Pause</button>{#if said.trim()}<button class="go" disabled={!!busy}>{asking?'Answer':'Add note'}</button>{/if}
@@ -415,9 +454,17 @@
 </dialog>{/if}
 
 <style>
- .desk{position:relative;z-index:1;height:100dvh;color:var(--desk-text);display:grid;grid-template:auto minmax(0,1fr) auto/minmax(190px,260px) minmax(0,700px) minmax(190px,260px);justify-content:center;gap:0 32px;padding:0 var(--gutter);font-size:15px}
+ /* The page and the chat are places in one grid, so a view only says where each goes. The bar at the top is never part of it. */
+ .desk{--chat:clamp(320px,var(--chat-wide,clamp(360px,36vw,580px)),calc(100vw - 420px));position:relative;z-index:1;height:100dvh;color:var(--desk-text);display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr) auto;padding:0 var(--gutter);font-size:15px}
+ .show-both{grid-template-columns:minmax(0,1fr) auto calc(var(--chat) - var(--gutter))}
+ .stage{grid-area:2/1/3/-1;min-width:0;container-type:inline-size}.show-both .stage{grid-area:2/1/4/2;padding-right:12px}.show-chat .stage,.show-page .chat{display:none}
+ .spread{height:100%;display:grid;grid-template:minmax(0,1fr)/minmax(190px,260px) minmax(0,700px) minmax(190px,260px);justify-content:center;gap:0 32px}
+ .show-both>:global(.divider){grid-area:2/2/4/3}
+ .chat{grid-area:2/1/3/-1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--desk-bar);margin:0 calc(-1*var(--gutter));padding:0 var(--gutter)}
+ .show-both .chat{grid-area:2/3;margin-left:0;padding-left:8px}.chat>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0 10px}.chat h2{font:600 19px var(--serif);margin:0}
+ .show-chat :is(.chat>header,.thread,.empty){width:100%;max-width:760px;margin-inline:auto}
  .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- .desk>:global(header){grid-column:1/-1;justify-self:center;margin:0}
+ .desk>:global(header){grid-area:1/1/2/-1;justify-self:center;margin:0}
  .scene{display:block;min-width:0}.scene select{width:100%;min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background-color:var(--desk-fill);color:var(--desk-text);font:500 15px var(--ui)}.scene select :global(option),.scene select :global(optgroup){color:var(--ink);background:var(--paper)}
  .desk :focus-visible{outline:3px solid var(--desk-gold);outline-offset:2px}
  .edge{display:flex;flex-direction:column;gap:12px;overflow:auto;padding:22px 6px 20px;scrollbar-width:thin;scrollbar-color:var(--desk-line) transparent}
@@ -438,8 +485,8 @@
  .link{border:0;background:none;color:var(--accent);font-weight:600;font-size:14px;min-height:36px;padding:0;text-align:left}.link:hover{text-decoration:underline}
  .more summary{color:var(--desk-dim);min-height:36px;font-size:14px}.more button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--desk-text);min-height:36px;font:15px var(--serif)}.more small{color:var(--desk-dim);font:13px var(--ui)}
  .all{min-height:44px;border-radius:22px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);font-weight:600}
- .sheet{background:var(--paper);color:var(--ink);border-radius:6px 6px 0 0;padding:clamp(26px,4.5vw,54px) clamp(20px,5vw,64px) 80px;overflow:auto;box-shadow:var(--shadow-lg);overflow-anchor:none}
- h1{font:600 clamp(28px,3vw,37px)/1.14 var(--serif);margin:0 0 18px;text-wrap:balance}
+ .sheet{background:var(--paper);color:var(--ink);border-radius:6px 6px 0 0;padding:clamp(26px,6cqi,54px) clamp(20px,6.5cqi,64px) 80px;overflow:auto;box-shadow:var(--shadow-lg);overflow-anchor:none}
+ h1{font:600 clamp(26px,4cqi,37px)/1.14 var(--serif);margin:0 0 18px;text-wrap:balance}
  .plan{font-size:15px;color:var(--dim);border-left:2px solid var(--line);padding-left:16px;margin-bottom:28px}
  .plan ol{margin:8px 0 0;padding-left:20px}.plan li{margin-bottom:4px}.plan b{color:var(--ink);font-weight:600}
  .prose p{font:19px/1.72 var(--serif);margin:0 0 17px;white-space:pre-line;overflow-wrap:break-word}
@@ -452,12 +499,13 @@
  .verdict button.yes{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
  .sheet details{border-top:1px solid var(--line);padding:6px 0}.sheet summary{min-height:40px;line-height:40px;font-size:14px}.sheet details li{margin-bottom:5px;color:var(--dim)}
  .chats h2{font:600 17px var(--serif)}.chats button{display:block;width:100%;text-align:left;border:1px solid var(--line);background:none;border-radius:var(--radius);padding:12px 14px;margin-bottom:8px}.chats span{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.chats small{color:var(--dim)}
- .talk{grid-column:1/-1;margin:0;padding:10px 0 14px;background:var(--desk-bar);box-shadow:0 0 0 100vmax var(--desk-bar);clip-path:inset(0 -100vmax);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;z-index:3}
- .talk p{grid-column:1/-1;margin:0}.status{color:var(--desk-dim);min-height:22px}.problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
- .talk .status:has(+.chat){grid-column:1;align-self:center}.chat{display:contents}
- .talk .fold{min-height:36px;justify-self:end;border:0;padding:0 4px;font-size:14px;color:var(--desk-dim)}
- .thread{grid-column:1/-1;justify-self:center;width:min(100%,700px);max-height:min(29vh,310px);overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:2px 8px 8px 0;scrollbar-width:thin;scrollbar-color:var(--desk-line) transparent}
- .said{max-width:min(720px,88%);font:17px/1.55 var(--serif);overflow-wrap:break-word}.said p{white-space:pre-line}
+ .talk{grid-area:3/1/4/-1;margin:0 calc(-1*var(--gutter));padding:10px max(var(--gutter),calc(50% + var(--gutter) - 642px)) 14px;background:var(--desk-bar);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;z-index:3}
+ .show-both .talk{grid-area:3/3;margin-left:0;padding:8px var(--gutter) 14px 8px}.show-both .talk :is(textarea,.acts){grid-column:1/-1}.show-chat .talk{padding-inline:max(var(--gutter),calc(50% + var(--gutter) - 380px))}
+ .talk p{grid-column:1/-1;margin:0}.top{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}.top>:global(.views){flex:none}.status{color:var(--desk-dim);min-height:22px}.problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
+ .thread{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:14px;padding:6px 8px 12px 0;scrollbar-width:thin;scrollbar-color:var(--desk-line) transparent}
+ /* A short chat sits next to the message box, where the next words go. */
+ .thread>:global(:first-child){margin-top:auto}.empty{margin:auto 0 0;font:17px/1.55 var(--serif);color:var(--desk-dim)}
+ .said{max-width:min(720px,88%);font:17px/1.55 var(--serif);overflow-wrap:break-word}.said p{margin:0;white-space:pre-line}
  .said.you{align-self:flex-end;background:var(--desk-fill);border:1px solid var(--desk-line);border-radius:var(--radius);padding:8px 14px}
  .said.scene{font:15px/1.5 var(--ui);color:var(--desk-dim)}.said ul{margin:4px 0 0;padding-left:20px;color:var(--desk-text)}.said small{display:block;margin-top:4px;font:14px var(--ui);color:var(--desk-dim)}
  .versions ul{list-style:none;margin:0;padding:0}.versions li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}.versions li span{color:var(--ink);min-width:0;overflow-wrap:anywhere}.versions small{display:block;color:var(--dim)}
@@ -481,15 +529,28 @@
  .open-card{border:0;border-radius:var(--radius);background:var(--paper);color:var(--ink);padding:26px 30px;width:min(620px,calc(100vw - 32px));max-height:84dvh;overflow:auto;font:17px/1.6 var(--serif);box-shadow:var(--shadow-lg)}
  .open-card h2{font:600 27px/1.2 var(--serif);margin:0}.open-card small{color:var(--dim);font:14px var(--ui)}.open-card .btn{min-height:44px}
  .open-card::backdrop{background:var(--scrim)}
+ /* With less room both sets of cards share one column. With less still, they sit above and below the page. */
+ @container (max-width:1019px){
+  .spread{grid-template:minmax(0,1fr) auto/minmax(0,1fr) 220px;gap:0 20px}
+  .sheet{grid-area:1/1/3/2}.edge{grid-area:1/2;padding:14px 4px 12px}.edge.right{grid-area:2/2;max-height:46vh}.edge.right:has(.slip){border-top:1px solid var(--desk-line)}
+ }
+ @container (max-width:699px){
+  .spread{grid-template:auto minmax(0,1fr) auto/minmax(0,1fr);gap:0}
+  .sheet{grid-area:2/1}.edge,.edge.right{flex-direction:row;align-items:flex-start;gap:10px;overflow:auto hidden;padding:6px 4px 12px;border:0;max-height:none}.edge{grid-area:1/1}.edge.right{grid-area:3/1;padding:12px 4px;max-height:230px;overflow:auto}
+  .edge:not(:has(.slip)){display:none}.edge h2{flex:none;max-width:78px;padding-top:8px;font-size:14px}
+  .edge:not(.right) .slip{max-width:210px;padding:4px 14px}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px;line-height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.edge:not(.right) .slip :is(span,small){display:none}
+  .edge.right .slip{width:270px}.more{flex:none}.edge .all{flex:none;padding:0 16px}
+  .dots{position:static!important;display:block;margin:-18px 0 -6px auto}
+ }
  @media(max-width:999px){
-  .desk{display:flex;flex-direction:column;height:auto;padding:0 var(--gutter)}.desk>:global(header){justify-self:auto;margin:0 calc(-1*var(--gutter))}
+  .desk{display:flex;flex-direction:column;height:auto;padding:0 var(--gutter)}.show-page :is(.stage,.spread){display:contents}.desk>:global(header){justify-self:auto;margin:0 calc(-1*var(--gutter))}
   .edge{padding:4px 2px 10px;overflow:visible}.edge:not(:has(.slip)){display:none}
   .edge:not(.right){flex-direction:row;overflow-x:auto;scrollbar-width:none;align-items:flex-start}.edge:not(.right) h2{display:none}
   .edge:not(.right){gap:8px;padding-top:8px}.edge:not(.right) .slip{max-width:200px;padding:0 14px}.edge:not(.right) .face{min-height:44px}.edge:not(.right) .slip small{display:none}.edge:not(.right) .slip b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.edge:not(.right) .slip b{border:0;margin:0;padding:0;font-size:15px}.edge:not(.right) .slip span,.edge:not(.right) .slip .link{display:none}.more{flex:none}
   .edge.right{padding:18px 2px 24px}
   .sheet{overflow:visible;flex:1 0 auto;border-radius:6px;padding-bottom:30px}
-  .talk{position:sticky;bottom:0;padding:6px 0 max(8px,env(safe-area-inset-bottom))}.prose p{font-size:18px}.threads{display:none}
-  .talk .status{font-size:14px;min-height:20px}.talk button{padding:0 18px}.talk:has(.acts>:nth-child(2)) :is(textarea,.acts){grid-column:1/-1}.thread{max-height:34dvh}.acts>*{flex:1}.dots{position:static;display:block;margin:-18px 0 -6px auto}
+  .talk.talk{position:sticky;bottom:0;padding:6px var(--gutter) max(8px,env(safe-area-inset-bottom))}.show-chat .chat{flex:1 0 auto;margin:0 calc(-1*var(--gutter));padding:0 var(--gutter)}.thread{overflow:visible;padding:14px 0}.prose p{font-size:18px}.threads{display:none}
+  .talk .status{font-size:14px;min-height:20px}.talk.talk{grid-template-columns:auto minmax(0,1fr);gap:6px 8px}.top{display:contents}.talk textarea{grid-column:1/-1;order:1}.top>:global(.views){order:2}.acts{order:3;flex-wrap:nowrap}.acts button{min-height:46px;padding:0 10px;font-size:15px;white-space:nowrap}.acts>*{flex:1}.dots{position:static;display:block;margin:-18px 0 -6px auto}
  }
  @media(prefers-reduced-motion:no-preference){
   .desk:not(.quiet) .in{animation:in .6s cubic-bezier(.2,.8,.3,1) both}@keyframes in{from{opacity:0;transform:translateY(30px) rotate(2deg)}}
