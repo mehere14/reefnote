@@ -6,7 +6,7 @@
  import {deskBars,phone} from '$lib/desk-bars';
  import {quietDesk} from '$lib/appearance';
  import {renderProse} from '$lib/markdown';
- import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Fork,type Mood,type PlotScenes,type Strike,type Tie} from '$lib/desk';
+ import {nameTies,paragraphs,quoteTie,sentences,type DeskCard,type DeskChange,type Fork,type Mood,type PlotScenes,type Said,type Strike,type Tie,type Version} from '$lib/desk';
  import DeskRoom from '$lib/components/DeskRoom.svelte';
  import SceneOptions from '$lib/components/SceneOptions.svelte';
  import SceneSetup from '$lib/components/SceneSetup.svelte';
@@ -20,7 +20,7 @@
  type Draft={id:string;turn:string;status:string;text:string;mood?:Mood;undoable:boolean;marks:string[];back:string;strikes:Strike[];notes:Note[];forks:Fork[];paused:boolean};
  type State={novel:{id:string;title:string};ready:boolean;plots:PlotScenes[];scenes:{id:string;title:string;chapter:string|null;words:number;pencil:boolean}[];
   scene:{id:string;title:string;body:string;chapter:string|null;beats:{id:string;title:string;body:string}[];prose:string;words:number}|null;
-  turn?:{id:string;status:string;error:string|null}|null;draft?:Draft|null;changes?:DeskChange[];read?:DeskCard[];chat?:{messages:number;notes:string}};
+  turn?:{id:string;status:string;error:string|null}|null;draft?:Draft|null;changes?:DeskChange[];read?:DeskCard[];versions?:Version[];talking?:string|null;chat?:{messages:number;notes:string;said:Said[];open:boolean}};
 
  const novel=$page.params.novelId!,path='/novels/'+novel+'/desk',shown=5;
  let state:State|undefined,problem='',status='',busy='',said='',writing=false,text='',base='';
@@ -28,6 +28,7 @@
  let brought:{id:string;type:string;title:string;line:string}[]=[];
  let lit='',flash='',saved=false,clash='',reading=false,opened:any=null,openedDialog:HTMLDialogElement|undefined,chats:any[]|null=null;
  let job='',forks:Fork[]=[],notes:Note[]=[],strikes:Strike[]=[],editing:string|null=null,at=-1,why='',whyOpen=false;
+ let talking='',answer='',mine='',chatOpen=true,thread:HTMLElement|undefined;
  let source:EventSource|undefined,sheet:HTMLElement|undefined,desk:HTMLElement|undefined,sideL:HTMLElement|undefined,sideR:HTMLElement|undefined;
  let follow=true,threads:{id:string;d:string}[]=[],wide=true,calm=false,dead=false,timers:ReturnType<typeof setTimeout>[]=[],flashTimer:ReturnType<typeof setTimeout>|undefined;
 
@@ -43,6 +44,7 @@
  $: written=pencil||!partial&&!!scene?.prose.trim();
  $: failed=!writing&&state?.turn?.status==='error';
  $: stopped=failed&&(draft?.paused||state?.turn?.error==='Stopped.');
+ $: chat=state?.chat?.said||[];
  $: asking=writing?forks.find(f=>!f.answer):undefined;
  $: marks=new Set(!writing&&!saved&&pencil?draft?.marks:[]);
  $: struck=new Map((writing?strikes:[]).map(h=>[sentences(h.new)[0]?.text,h.line]));
@@ -83,15 +85,18 @@
  async function load(id?:string|null){
   const data:State=await api(path+(id?'?scene='+encodeURIComponent(id):''));
   if(dead)return;
+  // The finished answer comes with the chat, so the one still on screen goes in the same moment.
+  if(!data.talking)talking=answer=mine='';
   state=data;clash='';
   if(data.draft?.mood)mood=data.draft.mood;
   const live=data.turn&&['writing','structuring'].includes(data.turn.status);
   if(live)watch(data.turn!.id);
+  else if(data.talking){writing=false;arrive(data.read||[],false);hear(data.talking)}
   else{writing=false;arrive(data.read||[],false)}
-  await tick();place();
+  await tick();place();bottom();
  }
  async function open(id:string){
-  stop();text='';log=[];editing=null;at=-1;status='';problem='';saved=false;follow=true;mood='calm';known=new Set();chats=null;
+  stop();talking=answer=mine='';text='';log=[];editing=null;at=-1;status='';problem='';saved=false;follow=true;mood='calm';known=new Set();chats=null;
   await run('Opening the scene…',async()=>{
    await load(id);
    replaceState('?scene='+id,{});
@@ -114,8 +119,31 @@
  }
  function stop(){source?.close();source=undefined;timers.forEach(clearTimeout);timers=[]}
 
+ /** An answer in words. The page stays as it is while it comes in. */
+ function hear(id:string){
+  stop();talking=id;answer='';problem='';status='Thinking about your scene';
+  if(!mine)mine=[...state?.chat?.said||[]].reverse().find(m=>m.who==='you')?.text||'';
+  if(state?.chat&&state.chat.said.at(-1)?.text===mine)state.chat.said=state.chat.said.slice(0,-1);
+  const words=mine,es=source=new EventSource('/api/turns/'+id+'/stream');
+  const on=(name:string,fn:(data:any)=>void)=>es.addEventListener(name,e=>{if(source!==es)return;const raw=(e as MessageEvent).data;fn(raw===undefined?undefined:JSON.parse(raw))});
+  es.onopen=()=>{answer=''};
+  on('text',delta=>{answer+=delta;void tick().then(()=>bottom(true))});
+  const over=async(failed='')=>{
+   if(source!==es)return;
+   stop();
+   try{await load(scene?.id)}catch(e){failed=(e as Error).message}
+   talking=answer=mine='';
+   if(failed&&failed!=='Stopped.'){problem=failed;if(!said.trim())said=words}
+   describe();await tick();bottom();
+  };
+  on('done',()=>void over());
+  on('error',d=>{if(d===undefined){status='Lost the connection. It is still answering, and this page will catch up';return}void over(d.message||'Something went wrong. Try again.')});
+ }
+ /** New words are followed, unless the writer has scrolled up to read. */
+ function bottom(gently=false){if(thread&&(!gently||thread.scrollHeight-thread.scrollTop-thread.clientHeight<140))thread.scrollTop=thread.scrollHeight}
+
  function watch(id:string){
-  stop();writing=true;saved=false;job=id;editing=null;at=-1;
+  stop();talking=answer=mine='';writing=true;status='Gathering what this scene needs';saved=false;job=id;editing=null;at=-1;
   const es=source=new EventSource('/api/turns/'+id+'/stream');
   const on=(name:string,fn:(data:any)=>void)=>es.addEventListener(name,e=>{if(source!==es)return;const raw=(e as MessageEvent).data;fn(raw===undefined?undefined:JSON.parse(raw))});
   // Joining, or joining again after a lost connection, replays the job from its start.
@@ -150,20 +178,24 @@
   const count=state?.changes?.length||0;
   if(count)log=[...log,'Noticed '+count+(count===1?' card change':' card changes')];
   const late=notes.filter(n=>n.used===false).map(n=>n.text).join(' ');
-  if(late&&pencil&&!said.trim()){said=late;status='Your last note came as the writing ended. Press Change it to use it.'}
+  if(late&&pencil&&!said.trim()){said=late;status='Your last note came as the writing ended. Press Send to use it.'}
   else if(pencil)status='Done. Keep the scene if you like it, or ask for it another way.';else describe();
  }
- /** While it writes, words are a note or an answer. Afterwards they change the page in place, unless a fresh scene is asked for. */
- async function send(fresh=false,passage=''){
-  if(!scene||busy)return;
+ /** While it writes, words are a note or an answer. Once a scene is written, the server works out whether they are talk or a request. */
+ async function send(update=false,passage=''){
+  if(!scene||busy||talking)return;
   const words=(passage?why:said).trim(),cards=brought.map(c=>c.id),target=scene.id;
   if(writing){if(words)await tellIt(words);return}
-  follow=!written||fresh||!words;
-  await run('Getting ready…',async()=>{
-   const change=written&&words&&!fresh;
-   const {turnId}=await api(path,'POST',{action:change?'revise':'write',scene:target,text:words,cards,...(passage?{passage}:{})});
-   if(!passage)said='';
-   why='';whyOpen=false;text=change?onPage:'';arrived=0;read=[];mood='calm';log=words?['You asked: '+words]:[];
+  if(written&&!words&&!update)return;
+  if(written&&!passage&&!update){mine=words;chatOpen=true;void tick().then(()=>bottom())}
+  await run(update?'Getting ready…':written?'Reading what you said…':'Getting ready…',async()=>{
+   let sent;
+   try{sent=await api(path,'POST',{action:update?'update':passage?'revise':written?'say':'write',scene:target,...(update?{}:{text:words}),cards,...(passage?{passage}:{})})}catch(e){mine='';throw e}
+   const {turnId,kind}=sent,change=!!passage||['change','update'].includes(kind);
+   if(!passage&&!update)said='';
+   if(kind==='chat'){hear(turnId);return}
+   follow=!change;
+   why='';whyOpen=false;text=change?onPage:'';arrived=0;read=[];mood='calm';log=update?[]:words?['You asked: '+words]:[];
    watch(turnId);
   });
  }
@@ -179,7 +211,7 @@
   status=done+(result.offered?' There is a rule for you to look at on the right.':'');
  });
  const again=()=>run('Trying again…',async()=>{follow=true;const {turnId}=await api(path,'POST',{action:'again',turn:state?.turn?.id});watch(turnId)});
- const halt=()=>run('Pausing…',()=>api(path,'POST',{action:'stop',turn:job}));
+ const halt=()=>run(talking?'Stopping…':'Pausing…',()=>api(path,'POST',{action:'stop',turn:talking||job}));
  async function settle(action:'keep'|'return'|'undo',id:string,done:string,force=false){
   await run('Saving…',async()=>{
    try{
@@ -250,7 +282,7 @@
  onMount(()=>{
   const width=matchMedia(phone),motion=matchMedia('(prefers-reduced-motion:reduce)');
   const fit=()=>{wide=!width.matches;calm=motion.matches;place()};
-  fit();width.addEventListener('change',fit);motion.addEventListener('change',fit);
+  fit();chatOpen=wide;width.addEventListener('change',fit);motion.addEventListener('change',fit);
   const query=$page.url.searchParams;
   void run('Opening your scene…',async()=>{
    await load(query.get('scene'));
@@ -328,6 +360,8 @@
      <span class="words">{words.toLocaleString()} words</span>
     </div>
    {:else if failed}<div class="verdict"><button class="yes" disabled={!!busy} on:click={again}>{stopped?'Carry on':'Try again'}</button></div>{/if}
+   {#if !writing&&editing===null&&state?.versions?.length}<details class="versions"><summary>Earlier versions ({state.versions.length})</summary><p class="note">Use one to bring it back in pencil. The version on the page now joins this list, so you can switch back.</p>
+    <ul>{#each state.versions as v (v.id)}<li><span>{v.asked||'An earlier draft'}<small>{new Date(v.at).toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})} · {v.words.toLocaleString()} words{v.kept?' · You kept this one':''}</small></span><button disabled={!!busy||!!talking} aria-label="Use the version: {v.asked}" on:click={()=>rework('Bringing it back…',{action:'version',scene:scene?.id,id:v.id},'That version is back, in pencil.').then(toTop)}>Use this one</button></li>{/each}</ul></details>{/if}
    {#if state?.chat?.notes}<details><summary>Notes from the last chat</summary><Markdown text={state.chat.notes}/></details>{/if}
    {#if log.length}<details><summary>Everything it did</summary><ul>{#each log as line}<li>{line}</li>{/each}</ul></details>{/if}
    {#if chats}<div class="chats"><h2>Earlier chats about this scene</h2>{#each chats as c}<button disabled={writing||!!busy} on:click={()=>resume(c.id)}><span>{c.preview||'Notes only'}</span><small>{new Date(c.created_at).toLocaleDateString(undefined,{day:'numeric',month:'long',year:'numeric'})} · {c.message_count} messages</small></button>{:else}<p class="note">There are none yet.</p>{/each}</div>{/if}
@@ -357,10 +391,19 @@
 
  <form class="talk" on:submit|preventDefault={()=>send()}>
   <p class="status" role="status">{busy||status}</p>
+  {#if !writing&&editing===null&&written&&(chat.length||mine)}<section class="chat" aria-label="Your chat about this scene">
+   <button type="button" class="fold" aria-expanded={chatOpen} on:click={()=>{chatOpen=!chatOpen;void tick().then(()=>bottom())}}>{chatOpen?'Hide the chat':'Show the chat'}</button>
+   {#if chatOpen}<div class="thread" bind:this={thread} role="log" tabindex="-1">
+    {#each chat as m (m.id)}<div class="said {m.who}">{#if m.who==='reefnote'}<Markdown text={m.text}/>{:else}<p>{m.text}</p>{/if}{#if m.told}<ul>{#each m.told as t}<li>{t}</li>{/each}</ul>{/if}{#if m.problem&&m.problem!=='Stopped.'}<small>{m.problem}</small>{:else if m.problem}<small>You stopped this.</small>{/if}</div>{/each}
+    {#if mine}<div class="said you"><p>{mine}</p></div>{/if}
+    {#if talking&&answer}<div class="said reefnote"><Markdown text={answer}/></div>{/if}
+   </div>{/if}
+  </section>{/if}
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
-  <textarea rows="1" aria-label="Talk to the Co-writer" placeholder={asking?'Or answer in your own words':writing?wide?'Add a note. It is used from the next beat':'Add a note':written?'What should change?':wide?'Say how you want this scene, or just press Write':'How should it go?'} bind:value={said} disabled={!scene||editing!==null} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
+  <textarea rows="1" aria-label="Talk to the Co-writer" placeholder={asking?'Or answer in your own words':writing?wide?'Add a note. It is used from the next beat':'Add a note':written?wide?'Ask, change something, or say “write it fresh”':'Ask, change, or “write it fresh”':wide?'Say how you want this scene, or just press Write':'How should it go?'} bind:value={said} disabled={!scene||editing!==null} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
   <div class="acts">{#if writing}<button type="button" disabled={!!busy} on:click={halt}>Pause</button>{#if said.trim()}<button class="go" disabled={!!busy}>{asking?'Answer':'Add note'}</button>{/if}
-  {:else}{#if written&&said.trim()}<button type="button" disabled={!!busy||!state?.ready||editing!==null} on:click={()=>send(true)}>Write it fresh</button>{/if}<button class="go" disabled={!scene||!!busy||!state?.ready||editing!==null}>{written?said.trim()?'Change it':'Write it again':'Write'}</button>{/if}</div>
+  {:else if talking}<button type="button" disabled={!!busy} on:click={halt}>Stop</button>
+  {:else}{#if written&&state?.chat?.open}<button type="button" disabled={!!busy||!state?.ready||editing!==null} on:click={()=>send(true)}>Update scene</button>{/if}<button class="go" disabled={!scene||!!busy||!state?.ready||editing!==null||written&&!said.trim()}>{written?'Send':'Write'}</button>{/if}</div>
  </form>
  <svg class="threads" aria-hidden="true">{#each threads as t (t.id)}<path d={t.d} pathLength="1"/>{/each}</svg>
 </main>
@@ -411,6 +454,14 @@
  .chats h2{font:600 17px var(--serif)}.chats button{display:block;width:100%;text-align:left;border:1px solid var(--line);background:none;border-radius:var(--radius);padding:12px 14px;margin-bottom:8px}.chats span{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.chats small{color:var(--dim)}
  .talk{grid-column:1/-1;margin:0;padding:10px 0 14px;background:var(--desk-bar);box-shadow:0 0 0 100vmax var(--desk-bar);clip-path:inset(0 -100vmax);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 10px;align-items:end;z-index:3}
  .talk p{grid-column:1/-1;margin:0}.status{color:var(--desk-dim);min-height:22px}.problem{background:var(--pending-bg);color:var(--pending-ink);padding:8px 14px;border-radius:var(--radius-s)}
+ .talk .status:has(+.chat){grid-column:1;align-self:center}.chat{display:contents}
+ .talk .fold{min-height:36px;justify-self:end;border:0;padding:0 4px;font-size:14px;color:var(--desk-dim)}
+ .thread{grid-column:1/-1;justify-self:center;width:min(100%,700px);max-height:min(29vh,310px);overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:2px 8px 8px 0;scrollbar-width:thin;scrollbar-color:var(--desk-line) transparent}
+ .said{max-width:min(720px,88%);font:17px/1.55 var(--serif);overflow-wrap:break-word}.said p{white-space:pre-line}
+ .said.you{align-self:flex-end;background:var(--desk-fill);border:1px solid var(--desk-line);border-radius:var(--radius);padding:8px 14px}
+ .said.scene{font:15px/1.5 var(--ui);color:var(--desk-dim)}.said ul{margin:4px 0 0;padding-left:20px;color:var(--desk-text)}.said small{display:block;margin-top:4px;font:14px var(--ui);color:var(--desk-dim)}
+ .versions ul{list-style:none;margin:0;padding:0}.versions li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}.versions li span{color:var(--ink);min-width:0;overflow-wrap:anywhere}.versions small{display:block;color:var(--dim)}
+ .versions button{flex:none;min-height:44px;border-radius:22px;border:1px solid var(--line);background:none;color:var(--accent);font-weight:600;padding:0 16px}
  textarea{min-height:50px;max-height:34vh;field-sizing:content;resize:none;border-radius:25px;border:1px solid var(--desk-line);background:var(--desk-fill);color:var(--desk-text);caret-color:var(--desk-text);padding:12px 20px;font:17px/1.45 var(--serif)}
  textarea::placeholder{color:var(--desk-dim);opacity:1}
  .talk button{min-height:50px;border-radius:25px;padding:0 26px;font-weight:600;font-size:16px;border:1px solid var(--desk-line);background:none;color:var(--desk-text)}
@@ -438,7 +489,7 @@
   .edge.right{padding:18px 2px 24px}
   .sheet{overflow:visible;flex:1 0 auto;border-radius:6px;padding-bottom:30px}
   .talk{position:sticky;bottom:0;padding:6px 0 max(8px,env(safe-area-inset-bottom))}.prose p{font-size:18px}.threads{display:none}
-  .talk .status{font-size:14px;min-height:20px}.talk button{padding:0 18px}.talk:has(.acts>:nth-child(2)){grid-template-columns:minmax(0,1fr)}.acts>*{flex:1}.dots{position:static;display:block;margin:-18px 0 -6px auto}
+  .talk .status{font-size:14px;min-height:20px}.talk button{padding:0 18px}.talk:has(.acts>:nth-child(2)) :is(textarea,.acts){grid-column:1/-1}.thread{max-height:34dvh}.acts>*{flex:1}.dots{position:static;display:block;margin:-18px 0 -6px auto}
  }
  @media(prefers-reduced-motion:no-preference){
   .desk:not(.quiet) .in{animation:in .6s cubic-bezier(.2,.8,.3,1) both}@keyframes in{from{opacity:0;transform:translateY(30px) rotate(2deg)}}

@@ -22,7 +22,11 @@ The list in the top right corner changes the novel and loads a whole new page, s
 
 - Words sent while it writes are a note for the next beat, or the answer to an open question. It stops at two questions at most, and waits as long as it takes.
 - Pause keeps every whole sentence, and Carry on continues from there.
-- Afterwards, words change only the lines they call for. **Write it fresh** starts over. Both leave the saved scene alone until Keep.
+- Once a scene is written there is one box and one Send button (`talk.ts`). The light model reads each message as talk, a change, an update or a fresh start. The plainest requests, such as "update the scene", are read by code (`asksFor`). When it is unsure, or the reading fails, the message is talk, because talk cannot change the scene.
+- **Talk** is answered in words by the strong model, which gets the chat, the cards and the page as it stands. Drafts are left out of the chat it reads, since the page is given on its own. It is the same chat as Scene chat in the story bible.
+- **A change** touches only the lines it calls for. **Update scene** shows when there is talk newer than the last draft. The strong model reads the whole chat since New chat, works out what was decided, and returns one set of edits for each decision. A decision goes in whole or not at all (`applyChanges`), so the note under the chat lists what really changed, and says what did not fit.
+- **Write it fresh** writes from the plan and the talk, and never sees the earlier drafts. Everything here stays in pencil until Keep.
+- **Earlier versions** lists every finished version that reads differently from the page. Using one copies it back into pencil and leaves a line in the chat, so the next update knows.
 - Below 1000 pixels wide, all four places share one phone layout (`.desk-page` in `styles.css`, `src/lib/desk-bars.ts`). The document itself scrolls, one Menu button holds the other places, and both bars slide away on the way down and return on the way up, at either end, on an error, or when focused. The message box is lifted above an iPhone's keyboard. The desk walkthrough checks this with real touch gestures, because a script can scroll a page that a finger cannot.
 - A rule the writer states goes on the Book voice card at once, under "Rules from you", with an Undo. A rule guessed from edits or cuts waits in pencil.
 - Each finished beat is checked against those rules. Words a rule bans in quotation marks are found by code, and a rewrite that repeats one is refused.

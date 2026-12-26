@@ -7,7 +7,8 @@ import {acceptSuggestion,providerFactory,rejectSuggestion,stopTurn} from '../ai/
 import {activeChat,newChat,storyMessages} from '../ai/chats';
 import {getConfig} from '../ai/settings';
 import {checkpointSchema} from '../ai/theatre-draft';
-import {cardsRead,deskPlan} from './draft';
+import {cardsRead,deskPlan,pageNow} from './draft';
+import {conversation,useVersion,versions,whatFor} from './talk';
 import {blank,example,guessRules,hand,smooth,tell,type Steer} from './steer';
 import {useIfDone} from '../usage';
 import {board} from './board';
@@ -17,6 +18,9 @@ import {changedLines,paragraphs,type DeskChange,type Fork,type Strike} from '../
 const id=z.string().min(1).max(200);
 const action=z.discriminatedUnion('action',[
  z.object({action:z.literal('write'),scene:id,text:z.string().trim().max(20000).default(''),cards:z.array(id).max(20).default([])}),
+ z.object({action:z.literal('say'),scene:id,text:z.string().trim().min(1).max(20000),cards:z.array(id).max(20).default([])}),
+ z.object({action:z.literal('update'),scene:id,cards:z.array(id).max(20).default([])}),
+ z.object({action:z.literal('version'),scene:id,id}),
  z.object({action:z.literal('again'),turn:id}),
  z.object({action:z.literal('stop'),turn:id}),
  z.object({action:z.literal('revise'),scene:id,text:z.string().trim().min(1).max(20000),passage:z.string().max(40000).optional(),cards:z.array(id).max(20).default([])}),
@@ -133,8 +137,9 @@ export async function deskAction(novel:string,input:unknown,url:URL,dispatch:Dis
  return useIfDone('desk.'+op.action,()=>act(novel,op,url,dispatch,signal));
 }
 async function act(novel:string,op:z.infer<typeof action>,url:URL,dispatch:Dispatch,signal:AbortSignal){
+ const free=(scene:string)=>{if(db.prepare(`SELECT 1 FROM turns WHERE novel_id=? AND scope=? AND ${busy}`).get(novel,scene))throw new CoreError(409,'It is still working on the last thing you asked.')};
  async function start(scene:string,body:object,steer?:Steer){
-  if(db.prepare(`SELECT 1 FROM turns WHERE novel_id=? AND scope=? AND ${busy}`).get(novel,scene))throw new CoreError(409,'This scene is already being written.');
+  free(scene);
   const target=new URL('/api/novels/'+novel+'/turns',url);
   hand(scene,steer);
   try{return await dispatch({url:target,request:new Request(target,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({scope:scene,flow:'desk_draft',...body})})})??Response.json({error:'Could not start writing.'},{status:500})}
@@ -147,12 +152,23 @@ async function act(novel:string,op:z.infer<typeof action>,url:URL,dispatch:Dispa
   }
   case 'revise':{
    sceneOf(novel,op.scene);
-   const shown=deskState(novel,op.scene),draft=shown.scene&&shown.draft;
-   const base=draft&&['pending','stale'].includes(draft.status)?draft.text:shown.scene?.prose||'';
+   const base=pageNow(op.scene).text;
    if(!base.trim())throw new CoreError(409,'There is nothing written here to change yet.');
    if(op.passage&&base.split(op.passage).length!==2)throw new CoreError(409,'I could not find that passage. The page may have changed.');
    return start(op.scene,{text:op.text,contextCardIds:op.cards.filter(c=>c!==op.scene)},{...blank(),revise:{base,passage:op.passage}});
   }
+  case 'say':case 'update':{
+   sceneOf(novel,op.scene);free(op.scene);
+   const base=pageNow(op.scene).text,contextCardIds=op.cards.filter(c=>c!==op.scene);
+   if(!base.trim())throw new CoreError(409,'Nothing is written here yet. Press Write first.');
+   const said=op.action==='say'?op.text:'Update the scene from our chat.',kind=op.action==='say'?await whatFor(helper(),novel,op.scene,said,signal):'update';
+   // Each kind is counted and priced as its own tool.
+   const go=()=>kind==='chat'?start(op.scene,{flow:'desk_talk',text:said,contextCardIds})
+    :start(op.scene,{text:said,contextCardIds},kind==='fresh'?{...blank(),fresh:true}:{...blank(),revise:{base,...(kind==='update'?{all:true}:{})}});
+   const answer=op.action==='update'?await go():await useIfDone('desk.'+({chat:'talk',change:'revise',update:'update',fresh:'fresh'} as const)[kind],go);
+   return answer.ok?Response.json({...await answer.json(),kind},{status:answer.status}):answer;
+  }
+  case 'version':free(op.scene);useVersion(novel,sceneOf(novel,op.scene),op.id);return Response.json({ok:true});
   case 'tell':{
    if(!db.prepare('SELECT 1 FROM turns WHERE id=? AND novel_id=?').get(op.turn,novel))throw new CoreError(404,'That draft is no longer here.');
    const heard=tell(op.turn,op.text,op.fork);
@@ -244,8 +260,9 @@ export function deskState(novel:string,wanted:string|null){
   const p=JSON.parse(s.payload);
   return {id:s.id,kind:s.action==='create_card'?'new':'changed',type:p.type||s.card_type,title:p.title||s.card_title,line:p.line||p.body||'',why:s.why,quote:p.quote||'',card:s.target_card_id,status:s.status};
  }):[];
+ const talk=db.prepare(`SELECT id FROM turns WHERE scope=? AND flow='desk_talk' AND ${busy} ORDER BY created_at DESC LIMIT 1`).get(at) as {id:string}|undefined;
  const chat=activeChat(novel,at),count=chat?(db.prepare('SELECT count(*) n FROM messages WHERE chat_id=?').get(chat.id) as any).n:0;
  const notes=chat&&(db.prepare("SELECT text FROM messages WHERE chat_id=? AND turn_id IS NULL AND role='assistant' ORDER BY created_at,rowid LIMIT 1").get(chat.id) as any)?.text;
  return {...base,scene:{id:card.id,title:card.title,body:card.body,chapter:scenes.find(s=>s.id===at).chapter,beats,prose:prose.text,words:prose.word_count},
-  turn:latest||null,draft,changes,read:cardsRead(draft?.turn||latest?.id||''),chat:{messages:count,notes:notes?.startsWith('Notes from our last chat')?notes.split('\n\n').slice(1).join('\n\n'):''}};
+  turn:latest||null,draft,changes,read:cardsRead(draft?.turn||latest?.id||''),versions:versions(novel,at,draft&&['pending','stale'].includes(draft.status)?draft.text:prose.text),talking:talk?.id||null,chat:{...conversation(novel,at),messages:count,notes:notes?.startsWith('Notes from our last chat')?notes.split('\n\n').slice(1).join('\n\n'):''}};
 }

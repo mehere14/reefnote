@@ -39,10 +39,12 @@ for(const [flow,priority] of [['flesh',1],['wantneed',1],['draft',2],['dialogue'
 }
 type Item={reason?:string;card?:any;form?:string;text?:string;id?:string};
 // Keep complete messages in chronological order. The running turn already saved its request.
-function historyRows(novel:string,scope:string,user:string,turn?:string){
- const rows=db.prepare(`SELECT role,text FROM messages WHERE novel_id=? AND (? IS NULL OR turn_id IS NOT ?) AND ${storyMessages} AND chat_id IS
+function historyRows(novel:string,scope:string,user:string,turn?:string,talk=false){
+ const rows=db.prepare(`SELECT role,text${talk?",(SELECT flow FROM turns WHERE id=messages.turn_id) flow,(SELECT json_extract(payload,'$.told') FROM suggestions WHERE fingerprint='desk:'||messages.turn_id LIMIT 1) told":''} FROM messages WHERE novel_id=? AND (? IS NULL OR turn_id IS NOT ?) AND ${storyMessages} AND chat_id IS
   (SELECT id FROM chats WHERE novel_id=messages.novel_id AND scope=? AND archived_at IS NULL)
-  ORDER BY created_at DESC,rowid DESC`).all(novel,turn??null,turn??null,scope) as Array<{role:string;text:string}>;
+  ORDER BY created_at DESC,rowid DESC`).all(novel,turn??null,turn??null,scope) as Array<{role:string;text:string;flow?:string;told?:string}>;
+ // Talk about a scene is read whole. The drafts between would crowd it out, and the page is given on its own.
+ if(talk)for(const row of rows)if(row.role==='assistant'&&/draft|theatre_revise|theatre_dialogue/.test(row.flow||''))row.text='[Worked on the scene.'+(row.told?' '+JSON.parse(row.told).join(' '):'')+']';
  if(!turn&&rows[0]?.role==='user'&&rows[0].text===user)rows.shift();
  return rows;
 }
@@ -62,8 +64,8 @@ function structuredConversation(novel:string,scope:string,user:string,base:objec
  return {text:JSON.stringify(prompt),historyCount:prompt.conversation.length};
 }
 
-function recentConversation(novel:string,scope:string,user:string,turn?:string){
- const rows=historyRows(novel,scope,user,turn);
+function recentConversation(novel:string,scope:string,user:string,turn?:string,talk=false){
+ const rows=historyRows(novel,scope,user,turn,talk);
  const request='Current writer request: '+user;
  const heading='Recent conversation (chronological; follow the latest writer decisions):';
  const omitted='[Some earlier messages omitted for space.]';
@@ -92,8 +94,8 @@ function recentConversation(novel:string,scope:string,user:string,turn?:string){
  };
 }
 // Explicit references are reserved before automatic context, including in conversation-only mode.
-export function assemble(novel:string,scope:string,flow:string,user:string,c:Config,scale=1,includeCardContext=true,onlyCurrentCard=false,styleExclusions:string[]=[],run?:ChapterRun,historyScope=scope,contextCardIds:string[]=[]){
- if(!contextCardIds.length)return assembleBase(novel,scope,flow,user,c,scale,includeCardContext,onlyCurrentCard,styleExclusions,run,historyScope);
+export function assemble(novel:string,scope:string,flow:string,user:string,c:Config,scale=1,includeCardContext=true,onlyCurrentCard=false,styleExclusions:string[]=[],run?:ChapterRun,historyScope=scope,contextCardIds:string[]=[],talk=false){
+ if(!contextCardIds.length)return assembleBase(novel,scope,flow,user,c,scale,includeCardContext,onlyCurrentCard,styleExclusions,run,historyScope,[],talk);
  const selected=[...new Set(contextCardIds)].map(id=>{
   const card=db.prepare('SELECT * FROM cards WHERE id=? AND novel_id=?').get(id,novel) as any;
   if(!card)throw Object.assign(new Error('A selected context card is no longer available in this novel. Remove it and try again.'),{status:400});
@@ -117,10 +119,10 @@ export function assemble(novel:string,scope:string,flow:string,user:string,c:Con
  // A selected subject is also a retrieval root, even in a section-wide conversation.
  // Leave scene planning, continuity and scoped rule filtering to the normal recipe.
  const roots=selected.map(card=>card.id);
- const base=assembleBase(novel,scope,flow,user,{...c,budget:budget-cost},1,includeCardContext,onlyCurrentCard,styleExclusions,run,historyScope,roots);
+ const base=assembleBase(novel,scope,flow,user,{...c,budget:budget-cost},1,includeCardContext,onlyCurrentCard,styleExclusions,run,historyScope,roots,talk);
  return {...base,budget,text:selectedText+'\n\n'+base.text,manifest:[...selected.map((card,i)=>({card_id:card.id,form:'selected card',reason:'Selected by you',tokens:tokens(pieces[i])})),...base.manifest.filter(item=>!roots.includes(item.card_id))],cards:[...selected,...base.cards.filter(card=>!roots.includes(card.id))]};
 }
-function assembleBase(novel:string,scope:string,flow:string,user:string,c:Config,scale=1,includeCardContext=true,onlyCurrentCard=false,styleExclusions:string[]=[],run?:ChapterRun,historyScope=scope,roots:string[]=[]){
+function assembleBase(novel:string,scope:string,flow:string,user:string,c:Config,scale=1,includeCardContext=true,onlyCurrentCard=false,styleExclusions:string[]=[],run?:ChapterRun,historyScope=scope,roots:string[]=[],talk=false){
  const styleLayers=prepareStyle(styleForScope(novel,scope,includeCardContext&&onlyCurrentCard),styleExclusions,c.styleBudget||2000);
  const styleText=formatStyle(styleLayers);
  const styleCost=tokens(styleText);
@@ -156,12 +158,12 @@ function assembleBase(novel:string,scope:string,flow:string,user:string,c:Config
  // Reserve space for recent conversation and the current request before packing cards.
  const drafting=flow==='draft'&&scene&&chapter&&!onlyCurrentCard;
  const continuity=drafting?draftContinuity(chapters,scenes,scene,run):{text:'',manifest:[]};
- const conversation=recentConversation(novel,historyScope,user,run?.turn);
+ const conversation=recentConversation(novel,historyScope,user,run?.turn,talk);
  const available=budget-styleCost-tokens(continuity.text);
  if(drafting)checkDraftBudget(continuity.text+'Current writer request: '+user,budget-styleCost,scene.title);
  const requestCost=tokens('Current writer request: '+user);
  // Chat revisions may need several drafts. Other flows rely more heavily on cards.
- const historyShare=flow==='card_chat' ? .8 : .3;
+ const historyShare=flow==='card_chat' ? .8 : talk ? .6 : .3;
  const reserved=conversation(Math.min(available,requestCost+Math.floor((available-requestCost)*historyShare)));
  const contextBudget=Math.max(0,available-tokens(reserved.text)-2);
  const manifest:Array<{card_id:string;form:string;tokens:number;reason?:string}>=[],pieces:string[]=[];let used=0;
