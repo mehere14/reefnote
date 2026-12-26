@@ -36,6 +36,17 @@ Keep it short: a few sentences, or two or three short paragraphs when the questi
 You cannot change the scene in this reply, so never say that you have. If they have settled something, or asked for a change, say in one line what you understood. They can press Update scene to put it in.`;
 
 const proseFlows="'desk_draft','draft','theatre_draft','theatre_revise','theatre_dialogue','scene_draft','chapter_draft'";
+/** A drafted scene in a chat, said in one line. */
+const draftNote=(p:any)=>p?.steer?.revise?.all?'Updated the scene, in pencil.':p?.steer?.revise?'Changed the scene, in pencil. The new lines are underlined.':'Wrote the scene, in pencil.';
+/** Story bible shows the same chat as Write, so a scene drafted there gets the same line, with its words one click away. */
+export function withDraftNotes(messages:any[]){
+ return messages.map(m=>{
+  const p=m.role==='assistant'&&m.turn_id&&db.prepare("SELECT s.payload FROM turns t LEFT JOIN suggestions s ON s.turn_id=t.id AND s.fingerprint='desk:'||t.id WHERE t.id=? AND t.flow='desk_draft'").get(m.turn_id) as any;
+  if(!p)return m;
+  const payload=p.payload?JSON.parse(p.payload):{};
+  return {...m,note:[draftNote(payload).replace(' The new lines are underlined.',''),...(payload.told||[])].join(' ')};
+ });
+}
 /** Everything said about this scene since New chat. A drafted scene shows as one line, since the page already holds it. */
 export function conversation(novel:string,scene:string){
  const chat=activeChat(novel,scene);
@@ -47,7 +58,7 @@ export function conversation(novel:string,scene:string){
   const problem=m.role==='user'&&m.status==='error'?m.error||'That did not finish.':'';
   if(m.role!=='assistant'||!proseFlows.includes("'"+m.flow+"'"))return {id:m.id,who:m.role==='user'?'you':'reefnote',text:m.text,...(problem?{problem}:{})};
   const p=m.payload?JSON.parse(m.payload):{};
-  return {id:m.id,who:'scene',text:p.steer?.revise?.all?'Updated the scene, in pencil.':p.steer?.revise?'Changed the scene, in pencil. The new lines are underlined.':'Wrote the scene, in pencil.',...(p.told?.length?{told:p.told}:{})};
+  return {id:m.id,who:'scene',text:draftNote(p),...(p.told?.length?{told:p.told}:{})};
  });
  // Talk that came after the last finished draft is what Update scene would use.
  const open=!!db.prepare(`SELECT 1 FROM turns WHERE chat_id=? AND status='done' AND flow NOT IN (${proseFlows})

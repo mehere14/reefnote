@@ -533,6 +533,7 @@ dialog::backdrop{background:var(--scrim)}
 .head-actions{display:flex;gap:6px}
 .conversation-heading{padding:0 20px 10px;display:flex;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);font-size:12px;color:var(--dim);flex:none}
 .conversation-heading small{flex-basis:100%}
+.chat-picker{flex:1 1 100%;min-width:0;max-width:100%;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px;text-overflow:ellipsis}
 .workspace-chat-divider{position:absolute;left:-5px;top:0;bottom:0;width:10px;z-index:2;cursor:ew-resize;touch-action:none}
 .workspace-chat-divider:hover,.workspace-chat-divider:focus-visible{background:var(--accent-soft)}
 .pinned-reference{padding:12px 20px;background:var(--soft);border-bottom:1px solid var(--line);max-height:42%;overflow:auto;flex-shrink:0}
