@@ -21,6 +21,7 @@ Reefnote is now run independently of chat sessions by the per-user macOS launchd
 - If this job is loaded, restart after code changes with `launchctl kickstart -k gui/$(id -u)/com.reefnote.remote`; it rebuilds through `npm run remote`. Do not start a second server or stop only its child process, since launchd will restart it.
 - Its current-session launch configuration is `/tmp/reefnote-remote-501.plist`. This is not a login item; after logout or reboot, check health and start Reefnote again as needed.
 - Verify the localhost and Tailscale URLs after restarting.
+- When Tailscale is off, `npm run remote` starts on this Mac only, at `http://localhost:4317`. After Tailscale is connected again, restart so the phone address can save. Only the address it started with can save changes.
 
 ## Protect the author's work
 

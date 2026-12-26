@@ -14,14 +14,14 @@ const candidates = ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/us
 const cli = candidates.find(existsSync) || 'tailscale';
 function fail(message) { console.error(message); process.exit(1); }
 const status = spawnSync(cli, ['status', '--json'], { encoding: 'utf8', timeout: 10000 });
-if (status.error || status.status !== 0) fail('Open Tailscale and sign in on this Mac first, then run npm run remote again.');
-let info;
-try { info = JSON.parse(status.stdout); } catch { fail('Could not read Tailscale status. Open Tailscale and check its connection.'); }
+let info = {};
+try { info = JSON.parse(status.stdout); } catch { /* Tailscale is closed or missing, which is the same as switched off. */ }
 const dns = info.Self?.DNSName?.replace(/\.$/, '');
-if (info.BackendState !== 'Running' || !dns) fail('Connect this Mac to Tailscale first, then run npm run remote again.');
-if (config.hostname && config.hostname !== dns) fail(`Tailscale hostname changed to ${dns}. Update config/tailscale.json before starting.`);
-const origin = `https://${dns}${config.httpsPort === 443 ? '' : ':' + config.httpsPort}`;
+// Without Tailscale, Reefnote still opens on this Mac. Only one address can save, so it has to be the local one.
+const connected = info.BackendState === 'Running' && !!dns;
+if (connected && config.hostname && config.hostname !== dns) fail(`Tailscale hostname changed to ${dns}. Update config/tailscale.json before starting.`);
 const { host, port } = config;
+const origin = !connected ? `http://localhost:${port}` : `https://${dns}${config.httpsPort === 443 ? '' : ':' + config.httpsPort}`;
 await new Promise((resolve) => {
   const probe = createServer();
   probe.once('error', () => fail(`Port ${port} is already in use. Stop the existing Reefnote server before running npm run remote.`));
@@ -29,9 +29,12 @@ await new Promise((resolve) => {
 });
 const build = spawnSync('npm', ['run', 'build'], { stdio: 'inherit' });
 if (build.status !== 0) fail('Reefnote could not build. Remote access was not started.');
-const serve = spawnSync(cli, ['serve', '--bg', `--https=${config.httpsPort}`, `http://${host}:${port}`], { stdio: 'inherit' });
-if (serve.status !== 0) fail('Complete any Tailscale HTTPS setup shown above, then run npm run remote again.');
-console.log(`\nOpen ${origin} on your phone with Tailscale connected.\nKeep this terminal open and the Mac powered on. Press Ctrl+C to stop Reefnote.\n`);
+if (connected) {
+  const serve = spawnSync(cli, ['serve', '--bg', `--https=${config.httpsPort}`, `http://${host}:${port}`], { stdio: 'inherit' });
+  if (serve.status !== 0) fail('Complete any Tailscale HTTPS setup shown above, then run npm run remote again.');
+}
+console.log(connected ? `\nOpen ${origin} on your phone with Tailscale connected.` : `\nTailscale is off, so Reefnote opens on this Mac only, at ${origin}. For your phone, connect Tailscale and restart Reefnote.`);
+console.log(`Keep this terminal open and the Mac powered on. Press Ctrl+C to stop Reefnote.\n`);
 const server = spawn(process.execPath, ['scripts/start.mjs'], {
   stdio: 'inherit',
   env: { ...process.env, HOST: host, PORT: String(port), ORIGIN: origin }
