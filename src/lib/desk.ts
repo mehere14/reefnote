@@ -106,6 +106,17 @@ export function changedLines(before:string,after:string){
  return paragraphs(after).flatMap(p=>sentences(p).map(s=>s.text)).filter(s=>!old.has(s));
 }
 
+/** What a message about a written scene asks for. */
+export type Meant='chat'|'change'|'update'|'fresh';
+export type Said={id:string;who:'you'|'reefnote'|'scene';text:string;told?:string[];problem?:string};
+export type Version={id:string;at:number;words:number;asked:string;kept:boolean};
+/** The plainest ways to ask are read by code, so they cost nothing and are never misread. */
+export function asksFor(said:string):Meant|undefined{
+ const words=said.trim().toLowerCase().replace(/[’]/g,"'").replace(/[.!\s]+$/,'').replace(/^((ok(ay)?|yes|right|great|now|please|so|then|let's|lets|and)[,.!]*\s+)+/,'').replace(/[,\s]+(now|please)$/,'');
+ if(/^(update|change|revise) (the|this|my) (scene|prose|page)( (from|with|using) (our|the|this) (chat|talk|conversation))?$/.test(words))return 'update';
+ if(/^write (it|this|the scene|this scene) (fresh|afresh|again|over|all over again|from scratch)$|^(rewrite|re-write) (it|this|the scene|this scene)( fresh| from scratch)?$|^start (over|again|fresh)$/.test(words))return 'fresh';
+}
+
 /** Something on the night table. It is never part of the book until the writer keeps it as a card or a name. */
 export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'fact'|'beat'|'review'|'found'|'voice'|'change'|'people'|'edits'|'loose';title:string;body:string;about?:string;from?:string[];
  clash?:string;chosen?:{card:string;was:string};sources?:{card:string;title:string;type:string;quote:string}[];

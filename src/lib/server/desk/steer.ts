@@ -10,7 +10,7 @@ import {nearFingerprint,simhash} from '../ai/structure';
 import type {Config,Provider} from '../ai/providers';
 
 /** What the writer said and chose while a scene was being written. It is kept with the pencil draft. */
-export type Steer={notes:{text:string;beat:number}[];forks:Fork[];strikes:Strike[];partial?:string;revise?:{base:string;passage?:string}};
+export type Steer={notes:{text:string;beat:number}[];forks:Fork[];strikes:Strike[];partial?:string;revise?:{base:string;passage?:string;all?:boolean};fresh?:boolean};
 export const blank=():Steer=>({notes:[],forks:[],strikes:[]});
 type Live={steer:Steer;beat:number;beats:number;settled?:()=>void;emit:(event:string,data:unknown)=>void;save:()=>void};
 const live=new Map<string,Live>();
@@ -48,7 +48,7 @@ export async function waitAtFork(turn:string,signal:AbortSignal){
 export function direction(steer:Steer){
  const chosen=steer.forks.filter(f=>f.answer).map(f=>'- '+f.question+' The writer chose: '+f.answer);
  const notes=steer.notes.map(n=>'- '+n.text);
- return (chosen.length?'\n\nThe writer has decided:\n'+chosen.join('\n'):'')+(notes.length?'\n\nNotes the writer gave while you were writing. Follow them from here on, and never mention them in the prose:\n'+notes.join('\n'):'');
+ return (steer.fresh?'\n\nThe writer wants a brand new version of this scene. Write it from the scene plan and from what they decided in the conversation. Choose a different way in, different images and different lines. Do not echo an earlier version, and do not mention that there was one.':'')+(chosen.length?'\n\nThe writer has decided:\n'+chosen.join('\n'):'')+(notes.length?'\n\nNotes the writer gave while you were writing. Follow them from here on, and never mention them in the prose:\n'+notes.join('\n'):'');
 }
 
 export async function ask<T>(schema:z.ZodType<T,z.ZodTypeDef,unknown>,provider:Provider,model:string,system:string,content:string,output:number|{maxTokens:number},signal:AbortSignal,temperature=.1){
@@ -180,17 +180,56 @@ Return only JSON: {"edits":[{"find":"exact words copied from the scene","replace
 const reviseReply=z.object({edits:z.array(z.object({find:z.string().min(1),replace:z.string()})).max(200)});
 /** Changed lines are rewritten in place. Anything the model did not name cannot move. */
 export function applyEdits(base:string,edits:{find:string;replace:string}[],within?:string){
- const spans:{start:number;end:number;text:string}[]=[],from=within?base.indexOf(within):0,to=within?from+within.length:base.length;
- for(const {find,replace} of edits){
+ const used=new Set<number>(),spans:{start:number;end:number;text:string}[]=[],from=within?base.indexOf(within):0,to=within?from+within.length:base.length;
+ for(const [i,{find,replace}] of edits.entries()){
   const start=base.indexOf(find);
   if(start<0||base.indexOf(find,start+1)>=0||find===replace)continue;
   const end=start+find.length;
   if(start<from||end>to||spans.some(s=>start<s.end&&end>s.start))continue;
-  spans.push({start,end,text:replace});
+  spans.push({start,end,text:replace});used.add(i);
  }
  let result=base;
  for(const s of spans.sort((a,b)=>b.start-a.start))result=result.slice(0,s.start)+s.text+result.slice(s.end);
- return {text:result.replace(/\n{3,}/g,'\n\n').trim()===base.trim()?base:spans.some(s=>!s.text.trim())?result.replace(/\n{3,}/g,'\n\n'):result,changed:spans.length};
+ return {text:result.replace(/\n{3,}/g,'\n\n').trim()===base.trim()?base:spans.some(s=>!s.text.trim())?result.replace(/\n{3,}/g,'\n\n'):result,changed:spans.length,used};
+}
+const updatePrompt=`
+You and the writer have been talking about the scene below. Read the whole conversation above, work out what the writer decided about this scene, and change the scene to match.
+Follow their latest decision on each point. Leave out ideas they dropped, questions they never settled, and suggestions of yours they did not agree to. If something in the conversation is already in the scene, leave it alone. The scene below is how it stands now, whatever the conversation says was done before.
+Change everything those decisions touch, including later lines that would no longer make sense. Every other sentence stays exactly as it is.
+Return only JSON: {"changes":[{"note":"one short plain sentence saying what is different now","edits":[{"find":"exact words copied from the scene","replace":"the new words"}]}]}. Give each decision its own change. Each "find" must be copied exactly, be long enough to appear only once, and not overlap another. To add lines, find the sentence they come after and give it back with the new lines behind it. Use an empty "replace" to remove words. Write the new words in the voice of the scene. Return {"changes":[]} if the writer decided nothing that is not already there.`;
+const updateReply=z.object({changes:z.array(z.object({note:text(400),edits:z.array(z.object({find:z.string().min(1),replace:z.string()})).min(1).max(100)})).max(60)});
+type Change=z.infer<typeof updateReply>['changes'][number];
+/** A decision goes in whole or not at all, so what the writer is told is what really changed. */
+export function applyChanges(base:string,changes:Change[]){
+ let fits=changes;
+ for(;;){
+  const owner=fits.flatMap(c=>c.edits.map(()=>c)),{text,used}=applyEdits(base,fits.flatMap(c=>c.edits)),bad=new Set(owner.filter((_,i)=>!used.has(i)));
+  if(!bad.size)return {text,told:fits.map(c=>c.note),missed:changes.filter(c=>!fits.includes(c)).map(c=>c.note)};
+  // Only the first misfit goes each time, because taking it out can make room for the next.
+  const first=owner.find(c=>bad.has(c));
+  fits=fits.filter(c=>c!==first);
+ }
+}
+export async function updateAtDesk(base:string,note:string,generate:(instruction:string)=>Promise<string>,emit:(event:string,data:unknown)=>void,signal:AbortSignal){
+ emit('checkpoint',{text:base});
+ emit('progress',{message:'Reading everything you talked about'});
+ const instruction=updatePrompt+'\n\nThe writer’s request: '+note+'\n\nThe scene:\n'+base;
+ let best:ReturnType<typeof applyChanges>|undefined;
+ for(let attempt=0;attempt<2;attempt++){
+  let changes:Change[]|undefined;
+  try{changes=updateReply.parse(jsonReply(await generate(instruction+(best?.missed.length?'\n\nYour last answer had words to find that are not in the scene exactly once, for: '+best.missed.join(' ')+' Give the whole answer again, copying with care.':'')))).changes}
+  catch(error){
+   if(signal.aborted||!(error instanceof z.ZodError||error instanceof SyntaxError))throw error;
+   if(attempt&&!best)throw Error('The changes came back broken twice. Your scene is as it was. Try again.');
+  }
+  if(changes&&!changes.length&&!best)throw Error('I could not find anything decided that is not already in the scene, so nothing changed. Say what you want in it, then press Update scene again.');
+  const result=changes?.length?applyChanges(base,changes):undefined;
+  if(result&&(!best||result.told.length>=best.told.length))best=result;
+  if(best?.told.length&&!best.missed.length)break;
+  if(!attempt)emit('progress',{message:'Some of that did not fit the scene, so it is trying again'});
+ }
+ if(!best?.told.length||!best.text.trim()||best.text===base)throw Error('I could not fit those decisions into the scene. It is as it was. Try again, or ask for one change at a time.');
+ return best;
 }
 export async function reviseAtDesk(revise:NonNullable<Steer['revise']>,note:string,generate:(instruction:string)=>Promise<string>,emit:(event:string,data:unknown)=>void,signal:AbortSignal){
  const {base,passage}=revise;

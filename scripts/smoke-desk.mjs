@@ -8,6 +8,7 @@ import {mkdirSync} from 'node:fs';
 import {beats,facts,parts} from './fixtures/ninth-bell.mjs';
 
 const full=parts.join('\n\n'),shots=process.env.REEFNOTE_SHOTS||'/tmp/reefnote-desk';mkdirSync(shots,{recursive:true});
+const talks=[],updates=[];
 let current,question=false,mode='',pace=3,failures=0,ids={};
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const model=createServer(async(req,res)=>{
@@ -25,6 +26,9 @@ const model=createServer(async(req,res)=>{
  if(system.includes("against the writer's own rules"))return answer({hits:JSON.parse(prompt).certain.map(h=>({...h,new:h.line.replace(/very /g,'')}))});
  if(system.includes('Find what the changes have in common'))return answer({rules:[{rule:'End on an action, not a comment.',quote:'She ran.',why:'You cut the comment at the end.'}]});
  if(system.includes('cut a paragraph from this scene')){const {before,after}=JSON.parse(prompt);return answer({before,after})}
+ if(system.includes('Decide what the message is for')){const {message}=JSON.parse(prompt);return answer({kind:/fresh|start over|colder|once more/i.test(message)?'fresh':/\?$|maybe/.test(message)?'chat':'change',sure:true})}
+ if(system.includes('talking with the novelist about one scene')){talks.push(prompt);for(const word of 'She would, I think. She says “You never looked at the water” to herself, so silence is how she copes.\n\nIf the dog stays by the door, the ending lands harder. **Update scene** will put that in.'.match(/\S+\s*/g)){if(res.destroyed)return;say(word);await wait(pace*4)}return end()}
+ if(prompt.includes('You and the writer have been talking')){updates.push(prompt);return answer({changes:[{note:'The dog now stays by the door.',edits:[{find:'It was the dog that made her look.',replace:'It was the dog, still by the door, that made her look.'}]}]})}
  if(prompt.includes('Revise the scene below'))return answer({edits:prompt.includes('Change only this passage')?[{find:'Two. Three.',replace:'Two. Then three, sooner than it should have been.'}]:[{find:'It was the dog that made her look.',replace:'It was the dog, in the end, that made her look.'}]});
  const at=beats.findIndex(([title])=>prompt.includes('covering '+title)),begun=prompt.split('do not repeat any of it:\n')[1],text=begun?parts[at]?.slice(begun.trimEnd().length).trimStart():parts[at];
  if(at<0){say('The kettle had gone cold again.');return end()}
@@ -60,6 +64,7 @@ function listen(p,where){
 const context=await browser.newContext({viewport:{width:1360,height:860}});
 const p=await context.newPage();listen(p,'computer');
 const button=(name,page=p)=>page.getByRole('button',{name,exact:true}).first();
+const ask=async(words,page=p)=>{await page.getByLabel('Talk to the Co-writer').fill(words);await button('Send',page).click()};
 const fits=(page=p)=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
 const step=async(name,fn)=>{try{await fn();console.log('PASS',name)}catch(e){await current.screenshot({path:shots+'/failure.png'}).catch(()=>{});console.log('FAIL',name,problems.slice(0,5));throw e}};
 const done=(page=p)=>page.getByText('Done. Keep the scene if you like it, or ask for it another way.').waitFor({timeout:20000});
@@ -164,7 +169,7 @@ try{
   await p.reload();await button('New chat').waitFor();
  });
  await step('close the page mid-scene and lose nothing',async()=>{
-  await p.getByLabel('Talk to the Co-writer').fill('Again, colder.');await button('Write it fresh').click();
+  await p.getByLabel('Talk to the Co-writer').fill('Again, colder.');await button('Send').click();
   await p.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>400);
   await p.goto('about:blank');await p.waitForTimeout(300);
   await p.goto(desk);await button('Pause').waitFor();
@@ -185,13 +190,13 @@ try{
  for(const [kind,name] of [['blank','a blank reply'],['cut','a cut-off scene'],['drop','a lost connection to the model']]){
   await step(name+' once is mended without asking',async()=>{
    mode=kind;failures=1;
-   await button('Write it again').click();await done();
+   await ask('Write it fresh.');await done();
    assert.equal((await api(`${root}/desk?scene=${scene.id}`)).draft.text,full);
   });
  }
  await step('failing twice keeps the finished part, and Try again finishes it',async()=>{
   mode='cut';failures=2;
-  await button('Write it again').click();
+  await ask('Write it fresh.');
   await p.getByRole('alert').waitFor({timeout:30000});
   await button('Try again').waitFor();
   await p.screenshot({path:shots+'/6-failed.png'});
@@ -201,7 +206,7 @@ try{
   assert.equal((await api(`${root}/desk?scene=${scene.id}`)).draft.text,full);
  });
  await step('pause, and carry on from the same sentence',async()=>{
-  pace=4;await button('Write it again').click();
+  pace=4;await ask('Write it fresh.');
   await p.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>400);
   await button('Pause').click();await button('Carry on').waitFor();
   const before=(await api(`${root}/desk?scene=${scene.id}`)).draft.text;
@@ -210,7 +215,7 @@ try{
   assert.equal((await api(`${root}/desk?scene=${scene.id}`)).draft.text,full);
  });
  await step('answer a question on the page, and leave a note while it writes',async()=>{
-  question=true;pace=3;await button('Write it again').click();
+  question=true;pace=3;await ask('Write it fresh.');
   await p.getByText('Does Ines trust what she finds in the ledger?').waitFor({timeout:20000});
   await p.waitForTimeout(500);await p.screenshot({path:shots+'/10-choice.png'});
   // Leave and come back. The question is still there, and nothing was guessed.
@@ -223,10 +228,54 @@ try{
  });
  const draftNow=async()=>(await api(`${root}/desk?scene=${scene.id}`)).draft;
  await step('change one line in place, and nothing else',async()=>{
-  await p.getByLabel('Talk to the Co-writer').fill('Slow the dog down a touch.');await button('Change it').click();await done();
+  await p.getByLabel('Talk to the Co-writer').fill('Slow the dog down a touch.');await button('Send').click();await done();
   assert.equal((await draftNow()).text,full.replace('It was the dog that made','It was the dog, in the end, that made'));
   assert.deepEqual(await p.locator('.prose ins').allTextContents(),['It was the dog, in the end, that made her look.']);
   await p.locator('.prose ins').scrollIntoViewIfNeeded();await p.screenshot({path:shots+'/12-changed.png'});
+ });
+ await step('ask a question, and the scene does not move',async()=>{
+  const before=await draftNow();
+  await ask('Would Ines really stay quiet here?');
+  await button('Stop').waitFor();await p.waitForTimeout(350);await p.screenshot({path:shots+'/16-answering.png'});
+  await button('Update scene').waitFor({timeout:20000});
+  assert.deepEqual(await draftNow(),before,'Talking changed the scene');
+  assert(talks.at(-1).includes('It was the dog, in the end, that made her look.'),'It did not see the page as it stands');
+  await p.locator('.said.reefnote').last().getByText(/silence is how she copes/).waitFor();
+  await p.screenshot({path:shots+'/17-answered.png'});
+ });
+ await step('stop an answer, and lose nothing',async()=>{
+  const old=pace;pace=40;await ask('Maybe the lamp gutters?');await button('Stop').click();
+  await p.getByText('You stopped this.').waitFor();pace=old;
+  assert.equal(await p.getByLabel('Talk to the Co-writer').inputValue(),'');
+ });
+ await step('leave while it answers, and find the answer waiting',async()=>{
+  const old=pace;pace=12;await ask('Maybe the dog stays by the door?');await button('Stop').waitFor();
+  await p.reload();await button('Stop').waitFor();pace=old;await button('Update scene').waitFor({timeout:20000});
+  assert.equal(await p.locator('.said.you').filter({hasText:'Maybe the dog stays by the door?'}).count(),1);
+ });
+ await step('update the scene from the whole chat, and say what changed',async()=>{
+  const known=await prose(),old=(await draftNow()).text;
+  // Put the first wording back, so the stand-in has the line it wants to change.
+  await button('Edit the words').click();const box=p.getByLabel('Edit the scene');await box.fill(old.replace('It was the dog, in the end, that','It was the dog that'));await button('Done editing').click();await p.getByText(/^Your edits are in/).waitFor();
+  await button('Update scene').click();await done();
+  for(const words of ['Would Ines really stay quiet here?','silence is how she copes','Maybe the dog stays by the door?'])assert(updates.at(-1).includes(words),'The update did not read: '+words);
+  assert.equal((await draftNow()).text,old.replace('It was the dog, in the end, that','It was the dog, still by the door, that'));
+  await p.locator('.said.scene li').getByText('The dog now stays by the door.').waitFor();
+  assert.equal(await button('Update scene').count(),0,'Update scene stays with nothing new to use');
+  assert.equal(await prose(),known,'The book changed without Keep');
+  await p.locator('.prose ins').first().scrollIntoViewIfNeeded();await p.screenshot({path:shots+'/18-updated.png'});
+ });
+ await step('go back to an earlier version, and forward again',async()=>{
+  const now=(await draftNow()).text;
+  await p.getByText(/^Earlier versions \(/).click();await p.locator('.versions li').first().waitFor();
+  await p.locator('.versions').scrollIntoViewIfNeeded();await p.screenshot({path:shots+'/19-versions.png'});
+  await p.locator('.versions li button').first().click();await p.getByText('That version is back, in pencil.').waitFor();
+  assert.notEqual((await draftNow()).text,now);
+  const list=(await api(`${root}/desk?scene=${scene.id}`)).versions;assert(list.some(v=>v.asked==='The dog now stays by the door.'));
+  await p.getByRole('button',{name:'Use the version: The dog now stays by the door.'}).click();await p.waitForFunction(()=>document.querySelector('.prose').innerText.includes('still by the door'));
+  assert.equal((await draftNow()).text,now);
+  // The next steps look for the first wording.
+  await button('Edit the words').click();const box=p.getByLabel('Edit the scene');await box.fill(now.replace('It was the dog, still by the door, that','It was the dog, in the end, that'));await button('Done editing').click();await p.getByText(/^Your edits are in/).waitFor();
  });
  await step('react to a paragraph, then take it back',async()=>{
   const para=p.locator('.para').filter({hasText:/^Two\. Three\./});
@@ -251,14 +300,14 @@ try{
   await button('Hand back Book voice').click();await p.getByText(/^Handed back\. It will/).waitFor();
  });
  await step('teach a rule and see the next draft follow it',async()=>{
-  await p.getByLabel('Talk to the Co-writer').fill('Start over, and never use the word very.');await button('Write it fresh').click();
+  await p.getByLabel('Talk to the Co-writer').fill('Start over, and never use the word very.');await button('Send').click();
   await p.locator('.prose del').first().waitFor({timeout:20000});await p.screenshot({path:shots+'/15-struck.png'});
   await done();
   assert(!/\bvery\b/.test((await draftNow()).text),'The rule was broken');
   await p.getByText('Lines it changed for your rules').waitFor();
  });
  await step('the browser goes offline and catches up',async()=>{
-  pace=5;await button('Write it again').click();
+  pace=5;await ask('Write it fresh.');
   await p.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>300);
   const known=problems.length;
   await context.setOffline(true);await p.waitForTimeout(600);await context.setOffline(false);
@@ -302,7 +351,12 @@ try{
   await box.tap();await kb.evaluate(()=>keyboard(300));assert.equal(await foot(),0,'The keyboard covers the message box');
   await kb.evaluate(()=>keyboard(300,120));assert.equal(await foot(),0,'The message box is lost when the page pans');
   await kb.evaluate(()=>{keyboard(0);document.activeElement.blur()});assert.equal(await foot(),0,'The message box stays in the air');await kb.close();
-  pace=4;await m.getByLabel('Talk to the Co-writer').fill('Once more, slower.');await button('Write it fresh',m).tap();
+  // The chat starts folded on a phone, opens for an answer, and stays inside the screen.
+  assert.equal(await m.locator('.thread').count(),0);await m.getByLabel('Talk to the Co-writer').fill('Would she wait?');await button('Send',m).tap();
+  await button('Update scene',m).waitFor({timeout:20000});await m.waitForTimeout(300);await m.screenshot({path:shots+'/20-phone-chat.png'});assert(await fits(m),'Sideways scrolling with the chat');
+  const tall=await m.evaluate(()=>document.querySelector('main > form').getBoundingClientRect().height/innerHeight);assert(tall<.62,'The chat takes '+tall+' of a phone');
+  await button('Hide the chat',m).tap();
+  pace=4;await m.getByLabel('Talk to the Co-writer').fill('Once more, slower.');await button('Send',m).tap();
   await m.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>900);
   const drift=await m.evaluate(async()=>{let worst=0;for(let i=0;i<60;i++){await new Promise(requestAnimationFrame);const h=document.querySelector('main > header').getBoundingClientRect(),f=document.querySelector('main > form').getBoundingClientRect();worst=Math.max(worst,Math.abs(h.top),Math.abs(f.bottom-innerHeight))}return worst});
   assert(drift<2,'The bars move by '+drift+' while it writes');
@@ -315,7 +369,8 @@ try{
  });
  assert(await fits(),'Sideways scrolling');
  // A refused Keep is logged by the browser as a failed request. It was asked for once above.
- const unexpected=problems.filter(x=>!/status of 409/.test(x));
+ // Playwright, not the app, listens for touchstart and says so when it taps a page that is still moving.
+ const unexpected=problems.filter(x=>!/status of 409|cancel a touchstart/.test(x));
  assert.deepEqual(unexpected,[],'Browser console');
  assert.deepEqual(serverErrors,[],'Server log');
  console.log('PASS no console or server errors');

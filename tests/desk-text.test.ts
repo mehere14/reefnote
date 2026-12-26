@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {addFact,lineFor,overused,ruleDetails,surplus,nameTies,namesOf,paragraphs,quoteTie,sentences} from '../src/lib/desk';
+import {addFact,asksFor,lineFor,overused,ruleDetails,surplus,nameTies,namesOf,paragraphs,quoteTie,sentences} from '../src/lib/desk';
 
 it('splits sentences without losing a character, and keeps emphasis whole',()=>{
  for(const text of ['One. Two! “Three?” she said. Four…','No ending','*He ran. He fell.* Then quiet.','“Stop.” He did.\nNext line.'])
@@ -43,4 +43,10 @@ it('finds the details a rule names, but not its craft words, its bans or what th
  expect(ruleDetails(['Ines Marrow: Never say what she feels, show it in her hands.','Keep sentences short.','Never use “suddenly”.','Bring in the smell of salt when the harbour is near.'],'Ines Marrow walks to the harbour.')).toEqual(['hands','smell','salt']);
  expect(ruleDetails(['Show doubt in the eyes.'],'She keeps an eye on the boat.')).toEqual(['doubt']);
  expect(surplus('Her hand shook. Hands again.','Hands. Rain fell. Her hands stopped.',['hands'])).toEqual([{line:'Her hands stopped.',detail:'hands'}]);
+});
+
+it('reads only the plainest requests without asking, and leaves the rest to be read',()=>{
+ for(const words of ['Update the scene','okay, update scene'.replace('scene','the scene'),'Now update the scene from our chat.','yes please, change this scene now'])expect(asksFor(words)).toBe('update');
+ for(const words of ['Write it fresh.','write it again','Rewrite the scene','let’s start over'])expect(asksFor(words)).toBe('fresh');
+ for(const words of ['Should we write it fresh?','What if I rewrite the scene?','Rewrite the scene so she stays','Update the scene plan?','Yes','make it shorter',''])expect(asksFor(words)).toBeUndefined();
 });

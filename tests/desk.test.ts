@@ -153,7 +153,7 @@ it('starts a new chat from a page of notes and keeps the old one whole',async()=
  await b.act({action:'write',scene:b.scene.id,text:'Keep the lamp lit.'});await b.finish();
  expect((await b.act({action:'new-chat',scene:b.scene.id})).body.notes).toBe(true);
  const s=await b.state();
- expect(s.chat).toEqual({messages:1,notes:'Decided\nThe lamp stays lit.'});
+ expect(s.chat).toEqual({said:[],open:false,messages:1,notes:'Decided\nThe lamp stays lit.'});
  expect(s.draft.status).toBe('pending');
  const old=(await json('GET','novels/'+b.novel+'/chats?scope='+b.scene.id)).body;
  expect(old[0].message_count).toBe(2);
@@ -326,4 +326,73 @@ it('lets a scene about the detail use it freely, and refuses a rewrite that keep
  await b.act({action:'write',scene:b.scene.id});expect((await b.finish()).draft.text).toBe(four);expect(worn).toHaveLength(1);
  await b.act({action:'write',scene:b.scene.id,text:'Write it again, all about his injured hand.'});await b.finish();
  expect(worn).toBeUndefined();expect(asked.at(-1)&&asked.filter(a=>a.prompt.includes('injured hand')&&a.prompt.includes('come from the rules'))).toEqual([]);
+});
+
+const means=(kind:string,sure=true)=>({'Decide what the message is for':()=>({kind,sure})});
+async function answered(b:Awaited<ReturnType<typeof book>>){for(let i=0;i<400;i++){const s=await b.state();if(!s.talking)return s;await new Promise(r=>setTimeout(r,5))}throw Error('never answered')}
+it('answers a question about the page as it stands, and changes nothing',async()=>{
+ const b=await book();await b.act({action:'write',scene:b.scene.id});const first=await b.finish();
+ light=means('chat');write=()=>'She would stay quiet.';asked=[];
+ const {body}=await b.act({action:'say',scene:b.scene.id,text:'Would she stay quiet?'});expect(body.kind).toBe('chat');
+ const s=await answered(b),talk=asked.at(-1)!;
+ expect(talk.system).toContain('You cannot change the scene');expect(talk.prompt).toContain('in pencil and not kept yet');expect(talk.prompt).toContain(first.draft.text);
+ // The page goes along once. The draft in the chat is not sent a second time.
+ expect(talk.prompt.split('Ines counted it twice.')).toHaveLength(2);
+ expect(s.draft).toEqual(first.draft);expect(s.changes).toEqual(first.changes);expect(await b.prose()).toBe('');
+ expect(s.chat.said.slice(-2)).toMatchObject([{who:'you',text:'Would she stay quiet?'},{who:'reefnote',text:'She would stay quiet.'}]);expect(s.chat.open).toBe(true);
+});
+it('treats a message as talk whenever it is unsure, or cannot tell',async()=>{
+ const b=await book();await b.act({action:'write',scene:b.scene.id});const first=await b.finish();
+ for(const reply of [means('change',false),means('fresh',false),{'Decide what the message is for':()=>({kind:'nonsense'})},{'Decide what the message is for':()=>({kind:'change'})}]){
+  light=reply;write=()=>'Perhaps.';
+  expect((await b.act({action:'say',scene:b.scene.id,text:'Shorter maybe.'})).body.kind).toBe('chat');
+  expect((await answered(b)).draft).toEqual(first.draft);
+ }
+});
+it('reads a clear instruction as a change to those lines',async()=>{
+ const b=await book();await b.act({action:'write',scene:b.scene.id});await b.finish();
+ light=means('change');write=()=>JSON.stringify({edits:[{find:'Ines counted it twice.',replace:'Ines did not count.'}]});
+ expect((await b.act({action:'say',scene:b.scene.id,text:'Stop her counting.'})).body.kind).toBe('change');
+ expect((await b.finish()).draft.marks).toEqual(['Ines did not count.']);
+});
+it('updates a kept scene from the whole chat, says what changed, and keeps earlier versions',async()=>{
+ const b=await book();await b.act({action:'write',scene:b.scene.id});const first=await b.finish();await b.act({action:'keep',id:first.draft.id});
+ light=means('chat');write=()=>'What if she lost count?';
+ await b.act({action:'say',scene:b.scene.id,text:'Should she count at all?'});await answered(b);
+ await b.act({action:'say',scene:b.scene.id,text:'Yes, she loses count.'});await answered(b);
+ light={};asked=[];let tries=0;
+ const good={note:'Ines loses count.',edits:[{find:'Ines counted it twice.',replace:'Ines lost count.'}]};
+ write=()=>JSON.stringify({changes:[good,{note:'Tam shouts.',edits:[{find:'Ines rowed out.',replace:'Tam shouted. Ines rowed out.'},{find:tries++?'Never there.':'Not there.',replace:'x'}]}]});
+ expect((await b.act({action:'say',scene:b.scene.id,text:'Okay, update the scene.'})).body.kind).toBe('update');
+ const s=await b.finish(),prompt=asked.find(a=>a.prompt.includes('You and the writer have been talking'))!.prompt;
+ // Asked in the plainest words, it is not sent to be read first.
+ expect(asked.some(a=>a.system.includes('Decide what the message is for'))).toBe(false);
+ for(const words of ['Should she count at all?','What if she lost count?','Yes, she loses count.'])expect(prompt).toContain(words);
+ // A decision that only half fits is left out whole, and said so.
+ expect(tries).toBe(2);expect(s.draft.text).toBe('The ninth bell rang. Ines lost count.\n\nInes rowed out.');
+ expect(s.chat.said.at(-1)).toMatchObject({who:'scene',told:['Ines loses count.','I could not fit this in: Tam shouts.']});
+ expect(s.chat.open).toBe(false);expect(await b.prose()).toBe(first.draft.text);
+ expect(s.versions).toMatchObject([{kept:true,words:11}]);
+ expect((await b.act({action:'version',scene:b.scene.id,id:s.versions[0].id})).status).toBe(200);
+ const back=await b.state();expect(back.draft).toMatchObject({status:'pending',text:first.draft.text});expect(back.versions).toMatchObject([{asked:'Ines loses count.',kept:false}]);
+ expect(await b.prose()).toBe(first.draft.text);
+});
+it('changes nothing when the chat settled nothing',async()=>{
+ const b=await book();await b.act({action:'write',scene:b.scene.id});const first=await b.finish();
+ write=()=>'{"changes":[]}';
+ await b.act({action:'update',scene:b.scene.id});const s=await b.finish();
+ expect(s.turn.error).toContain('nothing changed');expect(s.draft).toEqual(first.draft);
+});
+it('writes a new version from the plan and the talk, without the old one in front of it',async()=>{
+ const b=await book();await b.act({action:'write',scene:b.scene.id});const first=await b.finish();
+ light=means('chat');write=()=>'Then start in the boat.';await b.act({action:'say',scene:b.scene.id,text:'The opening is slow.'});await answered(b);
+ light={};asked=[];write=prompt=>prompt.includes('covering Boat')?'Oars.':'Salt.';
+ expect((await b.act({action:'say',scene:b.scene.id,text:'Write it fresh.'})).body.kind).toBe('fresh');
+ const s=await b.finish(),segment=asked.find(a=>a.prompt.includes('covering Bell'))!.prompt;
+ expect(segment).toContain('brand new version');expect(segment).toContain('The opening is slow.');expect(segment).toContain('Then start in the boat.');expect(segment).not.toContain('Ines counted it twice.');
+ expect(s.draft.text).toBe('Salt.\n\nOars.');
+ // Back and forward again. Both are kept.
+ await b.act({action:'version',scene:b.scene.id,id:s.versions[0].id});const back=await b.state();expect(back.draft.text).toBe(first.draft.text);
+ await b.act({action:'version',scene:b.scene.id,id:back.versions[0].id});expect((await b.state()).draft.text).toBe('Salt.\n\nOars.');
+ expect((await b.act({action:'keep',id:(await b.state()).draft.id})).status).toBe(200);expect(await b.prose()).toBe('Salt.\n\nOars.');
 });

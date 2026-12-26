@@ -20,7 +20,7 @@ export type Checkpoint=NonNullable<Parameters<Draft>[2]>;
  * While it is unfinished its status is "drafting", which nothing can accept.
  */
 export const pencilId=(turn:string)=>turn+'-prose';
-export function savePencil(turn:string,scene:Scene&{novel_id:string},text:string,status:'drafting'|'pending',more:{checkpoint?:Checkpoint;mood?:Mood;steer?:Steer;plan?:string;marks?:string[]}={}){
+export function savePencil(turn:string,scene:Scene&{novel_id:string},text:string,status:'drafting'|'pending',more:{checkpoint?:Checkpoint;mood?:Mood;steer?:Steer;plan?:string;marks?:string[];told?:string[]}={}){
  const id=pencilId(turn),payload=JSON.stringify({card_id:scene.id,field:'prose',mode:'replace',text,...more});
  db.transaction(()=>{
   db.prepare(`INSERT INTO suggestions(id,novel_id,turn_id,origin,scope,target_card_id,base_rev,action,payload,what,why,preview,fingerprint,status,created_at)
@@ -32,6 +32,13 @@ export function savePencil(turn:string,scene:Scene&{novel_id:string},text:string
   db.prepare(`UPDATE suggestions SET status='superseded',resolved_at=? WHERE status IN ('pending','drafting') AND turn_id!=?
    AND turn_id IN (SELECT turn_id FROM suggestions WHERE target_card_id=? AND fingerprint LIKE 'desk:%')`).run(Date.now(),turn,scene.id);
  })();
+}
+
+/** The words on the page: the pencil version if there is one, otherwise what is saved. */
+export function pageNow(scene:string){
+ const row=db.prepare("SELECT status,json_extract(payload,'$.text') text FROM suggestions WHERE target_card_id=? AND fingerprint LIKE 'desk:%' AND status IN ('pending','stale','accepted','rejected') ORDER BY created_at DESC,rowid DESC LIMIT 1").get(scene) as {status:string;text:string}|undefined;
+ if(row&&['pending','stale'].includes(row.status)&&row.text?.trim())return {text:row.text,pencil:true};
+ return {text:(db.prepare('SELECT text FROM scene_prose WHERE scene_id=?').get(scene) as {text:string}|undefined)?.text||'',pencil:false};
 }
 
 /** Finished words only carry over while the scene and its beats are the ones they were written for. */
