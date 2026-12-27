@@ -17,6 +17,7 @@ const model=createServer(async(req,res)=>{
  res.writeHead(200,{'content-type':'text/event-stream'});
  const say=text=>res.write('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\n');
  const end=(reason='stop')=>res.end('data: '+JSON.stringify({choices:[{delta:{},finish_reason:reason}]})+'\n\ndata: [DONE]\n\n');
+ if(system.includes('You plan for a novelist')){say('{}');return end()}
  if(system.includes('Pick the weather')){say('storm');return end()}
  if(system.includes('list what it adds')){say(JSON.stringify({items:facts.items.map(f=>({...f,card:ids[f.card]||null}))}));return end()}
  if(system.includes('one page of notes')){say('## Decided\n- The lamp stays lit.\n\n## Still open\n- Why Tam wants the lamp out.');return end()}
@@ -206,7 +207,7 @@ try{
   assert.equal((await api(`${root}/desk?scene=${scene.id}`)).draft.text,full);
  });
  await step('pause, and carry on from the same sentence',async()=>{
-  pace=4;await ask('Write it fresh.');
+  pace=4;await ask('Write it fresh.');await button('Pause').waitFor();
   await p.waitForFunction(()=>document.querySelector('.prose')?.innerText.length>400);
   await button('Pause').click();await button('Carry on').waitFor();
   const before=(await api(`${root}/desk?scene=${scene.id}`)).draft.text;

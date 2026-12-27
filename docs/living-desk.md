@@ -107,6 +107,18 @@ Rules are sent with every beat, so “show it in her hands” used to fill a sce
 
 Before each beat after the first, `overused` counts gestures such as hands, eyes and breath in the scene so far, and the writer is told to use the worn ones rarely. This came from two scenes written by a real model, where “show it in her hands” turned up in nearly every paragraph.
 
+## The planner
+
+Every message typed in a tab goes first to `POST /novels/<id>/plan` (`src/lib/server/desk/planner.ts`). The light model gets the tools of all four tabs, the last ten messages, what is on screen, and the titles of scenes and cards. It answers with steps, never with content. The strip above the message box is `Planner.svelte`.
+
+- **Stays** when the tool belongs to this tab. The choice is handed to the tab, so the tab does not ask the model again. A message about one chosen idea, a job picked by hand in Across the book, a chosen paragraph and Update scene skip the planner. If it fails or answers badly, the message goes to the tab it was typed in, as before.
+- **Moves** when it is sure the work belongs elsewhere. The other tab's own action is started on the server first, and if that is refused nothing moves. When it is not sure, it offers the move.
+- **What it carries** is a brief: topic, decided, still open, cards, scenes. It is written into the other tab's chat, so every tool there reads it, and the writer can correct it and ask again. Each move is a row in `trips`. One is open for each tab, and for each scene in Write.
+- **Go back** hands the words back only if the work had not finished, since that means it was the wrong place.
+- **Several requests** in one message are done one at a time, each after a press on Next.
+- **Finding** (`find.ts`) works in any tab. Code searches every card and saved scene for the words, so “it is not there” can be trusted. Every quote is checked by code. Old chats are searched too.
+- **Changing cards** (`changes.ts`) works in any tab: add, reword, rename, other name, link, unlink, merge, delete, new. They are `edits` slips, so nothing is saved before Keep. Delete and merge ask once more. `remove.ts` stores every row that goes with a card by following the database's own foreign keys, so Undo restores links, history and chats. Scenes, chapters, beats and cards with others inside them are only deleted in the story bible.
+
 ## Edits that wait for a yes
 
 Building up a card, setting up a scene, and voice and style all lay down the same thing: a slip of kind `edits` (`src/lib/server/desk/edits.ts`, shown by `EditSet.svelte`). Each line changes one heading, opening text, scene plan, chapter hook, link or new style card. Lines can be ticked, reworded, or, when they are options for one thing, chosen like a radio button with none chosen at first.
@@ -127,4 +139,4 @@ Two things are left out on purpose (2026-12-25): automatic warnings, which Mihir
 
 ## Testing
 
-Run builds and tests in a copy of the source outside this folder, with `NOVEL_STUDIO_DB=:memory:`. A build in this folder replaces what the live app serves, and a build opens the database it is pointed at. `scripts/smoke-build.mjs` covers the tools above and `scripts/smoke-header.mjs` the top bar.
+Run builds and tests in a copy of the source outside this folder, with `NOVEL_STUDIO_DB=:memory:`. A build in this folder replaces what the live app serves, and a build opens the database it is pointed at. `scripts/smoke-build.mjs` covers the tools above `scripts/smoke-header.mjs` the top bar, and `scripts/smoke-planner.mjs` the planner.

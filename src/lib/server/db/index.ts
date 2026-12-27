@@ -121,6 +121,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS pinned_messages (
  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
  created_at INTEGER NOT NULL, PRIMARY KEY(novel_id,message_id)
 );`);
+// Where the planner took the writer, why, and what it carried there.
+db.exec(`CREATE TABLE IF NOT EXISTS trips (
+ id TEXT PRIMARY KEY, novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+ place TEXT NOT NULL, scene TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, data TEXT NOT NULL,
+ closed INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS trips_place ON trips(novel_id,place,scene,created_at);`);
 migrateSubplots(db);
 migratePlots(db);
 migrateLanes(db);

@@ -128,14 +128,14 @@ export type Slip={id:string;status:string;kind:'idea'|'name'|'answer'|'search'|'
  batch?:string;target?:string;before?:string;after?:string;whole?:boolean;swaps?:Swap[];found?:FoundLine[];decision?:boolean;queue?:string[];
  /** People told at the night table, and the links between them. `saved` is what a Keep made, so Undo can take back that and no more. */
  people?:Person[];bonds?:Bond[];already?:string[];saved?:{cards:{id:string;title:string;body:string;subtype?:string}[];bodies:{id:string;title:string;before:string;after:string}[];links:string[];
-   edits?:{id:string;title:string;before:CardText;after:CardText}[];/** Who each link in `links` was from, in the same order. */made?:{from:string;label:string}[];/** Links a Keep took the place of. */dropped?:{from:string;to:string;label:string}[]};
+   edits?:{id:string;title:string;before:CardText;after:CardText}[];/** Who each link in `links` was from, in the same order. */made?:{from:string;label:string}[];/** Links a Keep took the place of. */dropped?:{from:string;to:string;label:string}[];/** Cards a Keep took away, whole. Only the server reads this. */gone?:unknown[]};
  /** Changes to cards that wait for a yes. With `choice`, only one of them can be ticked. */
- edits?:Edit[];choice?:boolean;
+ edits?:Edit[];choice?:boolean;/** Where and how it was asked for, for the card's History. */source?:string;
  /** Loose ends across the book, and whether a set of lines came from looking for contradictions. */
  ends?:LooseEnd[];contradictions?:boolean;beatKind?:string|null};
-type CardText={body:string;fields:Record<string,string>};
+type CardText={body:string;fields:Record<string,string>;title?:string;aliases?:string[]};
 /** One change to one card. `was` is the text a replacement takes the place of, so a card changed meanwhile is noticed. */
-export type Edit={card?:string;title:string;type:string;part:'body'|'section'|'opens'|'closes'|'link'|'card';heading:string;text:string;was:string;how:'add'|'replace'|'merge';label?:string;to?:string;why?:string;yours:boolean;off?:boolean};
+export type Edit={card?:string;title:string;type:string;/** `words` swaps one exact passage for another. A `merge` or `delete` takes the card away. */part:'body'|'section'|'opens'|'closes'|'link'|'card'|'words'|'title'|'alias'|'unlink'|'merge'|'delete';heading:string;text:string;was:string;how:'add'|'replace'|'merge';label?:string;to?:string;why?:string;yours:boolean;off?:boolean};
 export type SceneNow={plan:boolean;pov:string;present:string[];place:string;features:string[];chapter:string;opens:string;closes:string;style:string};
 export type LooseEnd={card:string;title:string;quote:string;kind:'setup'|'question'|'escape';state:'open'|'paid'|'unearned';why:string;ideas:{title:string;what:string;scene:string;pinned?:boolean}[]};
 /** What a beat does in the story. An escape has fields of its own in the story bible, so it is not made here. */

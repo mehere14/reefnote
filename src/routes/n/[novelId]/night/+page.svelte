@@ -10,6 +10,7 @@
  import DeskNav from '$lib/components/DeskNav.svelte';
  import {places} from '$lib/places';
  import {keepUnsent,unsent} from '$lib/unsent';
+ import Planner from '$lib/components/Planner.svelte';
  import EditSet from '$lib/components/EditSet.svelte';
  import WebFact from '$lib/components/WebFact.svelte';
  import Markdown from '$lib/components/Markdown.svelte';
@@ -18,6 +19,7 @@
   slips:Slip[];aside:Slip[];changes:DeskChange[];notes:string;cards:{id:string;type:string;title:string}[];types:string[];builds:{id:string;type:string;title:string;headings:{name:string;empty:boolean}[]}[]};
  const novel=$page.params.novelId!,path='/novels/'+novel;
  let tool:''|'build'|'style'='',card='',heading='',wish='',target='book',sample='';
+ let planner:Planner|undefined,planning=false,reading='';
  let state:State|undefined,said='',busy='',problem='',status='',about='',joining='',over='',carding='',naming='',whose='',calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined,box:HTMLTextAreaElement|undefined;
  $: ideas=(state?.slips.filter(s=>s.kind==='idea')||[]).reverse();
  // Whatever came last sits nearest the question.
@@ -60,9 +62,11 @@
  /** What was asked is kept until the work has started, so a refusal loses nothing. */
  const use=(body:object)=>run('One moment…',async()=>{await api(path+'/night','POST',body);tool='';wish='';sample=''}).then(failedAtOnce);
  const settle=(action:string,id:string,done:string)=>run('Saving…',async()=>{await api(path+'/desk','POST',{action,id});status=done});
- async function send(){
+ async function send(here=false){
   const words=said.trim();
-  if(!words||state?.working)return;
+  if(!words||state?.working||busy||planning)return;
+  // Something about one idea stays with that idea.
+  if(!about&&!here&&planner)try{if((await planner.ask(words)).do!=='here'){if(said.trim()===words)said='';problem=status='';await load();failedAtOnce();return}}catch(e){problem=(e as Error).message;return}
   await run('One moment…',async()=>{await api(path+'/night','POST',{action:'think',text:words,...(about?{about}:{})});said='';about=''});
   failedAtOnce();
  }
@@ -144,12 +148,13 @@
   {#if state?.notes}<details><summary>Notes from the last chat</summary><div class="paper"><Markdown text={state.notes}/></div></details>{/if}
   {#if state?.aside.length}<details><summary>Set aside ({state.aside.length})</summary><ul class="aside">{#each state.aside as s}<li><b>{s.title}</b> {s.body} <button disabled={!!busy} aria-label="Bring back {s.title}" on:click={()=>act({action:'restore',id:s.id},'Back with the rest.')}>Bring it back</button></li>{/each}</ul></details>{/if}
  </section>
- <form on:submit|preventDefault={send}>
-  <p role="status">{state?.working?.status||busy||status||(state&&!state.ready?'Add an AI provider in Settings to brainstorm here.':'')}</p>
+ <form on:submit|preventDefault={()=>send()}>
+  <Planner bind:this={planner} bind:working={planning} bind:note={reading} {novel} at="night" busy={!!busy||!!state?.working} on:change={retry} on:here={e=>{said=e.detail;void send(true)}}/>
+  <p role="status">{state?.working?.status||busy||reading||status||(state&&!state.ready?'Add an AI provider in Settings to brainstorm here.':'')}</p>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   {#if aboutSlip}<p class="aboutline">About “{aboutSlip.title}” <button type="button" on:click={()=>about=''}>Not about that</button></p>{/if}
   <textarea rows="1" bind:this={box} bind:value={said} aria-label="Think out loud" placeholder={state?.empty?'A sentence is enough to start':'Think out loud, or ask about your book'} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
-  {#if state?.working}<button type="button" on:click={()=>act({action:'stop'})}>Stop</button>{:else}<button class="go" disabled={!said.trim()||!!busy||!state?.ready}>Send</button>{/if}
+  {#if state?.working}<button type="button" on:click={()=>act({action:'stop'})}>Stop</button>{:else}<button class="go" disabled={!said.trim()||!!busy||planning||!state?.ready}>Send</button>{/if}
  </form>
 </main>
 

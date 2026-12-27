@@ -10,10 +10,12 @@
  import DeskNav from '$lib/components/DeskNav.svelte';
  import {places} from '$lib/places';
  import {keepUnsent,unsent} from '$lib/unsent';
+ import Planner from '$lib/components/Planner.svelte';
 
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;chapters:{id:string;title:string;number:number;pencil:boolean}[];
   lanes:{id:string;title:string}[];candidates:{id:string;type:string;title:string}[];beats:BoardBeat[];plots:PlotScenes[];scenes:{id:string;title:string;chapter:string;inside:string}[];review:{id:string;body:string;changed:boolean}|null;aside:Slip[];lastKept:string;next:{scene:string;title:string}|null;chats:number;plot:(PulledPlot&{id:string;status:string;title:string})|null};
  const novel=$page.params.novelId!,path='/novels/'+novel;
+ let planner:Planner|undefined,planning=false,reading='';
  let state:State|undefined,said='',sent='',busy='',problem='',status='',open='',moving='',lane='',chapter='',scene='',dragging='',over='',lit:number[]=[],calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined;
  $: pencil=state?.beats.filter(b=>b.pencil)||[];
  $: loose=state?.beats.some(b=>!b.chapter)||false;
@@ -38,7 +40,9 @@
  }
  const act=(body:object,done='')=>run('One moment…',async()=>{await api(path+'/board','POST',body);status=done});
  const settle=(action:string,id:string,done:string)=>run('Saving…',async()=>{await api(path+'/desk','POST',{action,id});status=done});
- async function send(){const text=said.trim();if(text&&!working)await run('One moment…',async()=>{await api(path+'/board','POST',{action:'ask',text});sent=text;said=''})}
+ async function send(here=false){const text=said.trim();if(!text||working||busy||planning)return;
+  if(!here&&planner)try{if((await planner.ask(text)).do!=='here'){if(said.trim()===text)said='';problem=status='';await load();if(state?.working)sent=text;else if(state?.error&&!said)problem=state.error;return}}catch(e){problem=(e as Error).message;return}
+  await run('One moment…',async()=>{await api(path+'/board','POST',{action:'ask',text});sent=text;said=''})}
  const keep=(ids:string[])=>act({action:'keep',ids},ids.length===1?'Kept. It has its chapter and scene.':'Kept. Each beat has its chapter and scene.');
  const place=(id:string,l:string,c:string)=>{moving='';over='';dragging='';const b=state?.beats.find(x=>x.id===id);if(!b||(b.lane||'')===l&&b.chapter===c)return;void act({action:'move',id,lane:l||null,chapter:c},'Moved.')};
  function startMove(b:BoardBeat){moving=moving===b.id?'':b.id;lane=b.lane||'';chapter=b.chapter;scene=b.scene?.id||(b.pencil?'':'own')}
@@ -100,11 +104,12 @@
     {#if state.plot.left.length}<h3>Left out</h3><ul>{#each state.plot.left as x}<li>{state.plot.points[x.point-1].text} <small>{x.why}</small></li>{/each}</ul>{/if}</div></div>
   <div class="row">{#if state.plot.status==='pending'}<button class="yes" disabled={!!busy} on:click={()=>settle('keep',state!.plot!.id,'Kept as a new plot card. Nothing else was changed.')}>Keep as a plot</button><button disabled={!!busy} on:click={()=>settle('return',state!.plot!.id,'Handed back.')}>Hand back</button>{:else}<span>In your book.</span><button disabled={!!busy} on:click={()=>settle('undo',state!.plot!.id,'Undone.')}>Undo the plot</button>{/if}</div></section>{/if}
  {#if state?.aside.length}<details><summary>Set aside ({state.aside.length})</summary><ul>{#each state.aside as s}<li><b>{s.title}</b> {s.body} <button disabled={!!busy} aria-label="Bring back {s.title}" on:click={()=>act({action:'restore',id:s.id},'Back on the board.')}>Bring it back</button></li>{/each}</ul></details>{/if}
- <form on:submit|preventDefault={send}>
-  <p role="status">{state?.working?.status||busy||status||(state&&!state.ready?'Add an AI provider in Settings to use the board.':'')}{#if state?.lastKept&&status.startsWith('Kept. ')&&!busy} <button type="button" on:click={()=>act({action:'undo-keep',batch:state?.lastKept},'Undone. The beats are back in pencil.')}>Undo</button>{/if}</p>
+ <form on:submit|preventDefault={()=>send()}>
+  <Planner bind:this={planner} bind:working={planning} bind:note={reading} {novel} at="board" busy={!!busy||working} on:change={retry} on:here={e=>{said=e.detail;void send(true)}}/>
+  <p role="status">{state?.working?.status||busy||reading||status||(state&&!state.ready?'Add an AI provider in Settings to use the board.':'')}{#if state?.lastKept&&status.startsWith('Kept. ')&&!busy} <button type="button" on:click={()=>act({action:'undo-keep',batch:state?.lastKept},'Undone. The beats are back in pencil.')}>Undo</button>{/if}</p>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   <textarea rows="1" bind:value={said} aria-label="Talk about the plot" placeholder="Say what happens, or what feels thin" on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
-  {#if working}<button type="button" on:click={()=>act({action:'stop'})}>Stop</button>{:else}<button class="go" disabled={!said.trim()||!!busy||!state?.ready}>Send</button>{/if}
+  {#if working}<button type="button" on:click={()=>act({action:'stop'})}>Stop</button>{:else}<button class="go" disabled={!said.trim()||!!busy||planning||!state?.ready}>Send</button>{/if}
  </form>
 </main>
 

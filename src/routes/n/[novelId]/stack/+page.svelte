@@ -10,6 +10,7 @@
  import DeskNav from '$lib/components/DeskNav.svelte';
  import {places} from '$lib/places';
  import {keepUnsent,unsent} from '$lib/unsent';
+ import Planner from '$lib/components/Planner.svelte';
 
  type Change={id:string;status:string;title:string;type:string;target:string;whole:boolean;before:string;after:string;swaps:Swap[];stale:boolean};
  type State={novel:{id:string;title:string};ready:boolean;working:{status:string;said:string}|null;error:string;reply:string;plots:PlotScenes[];scenes:{id:string;title:string;chapter:string;words:number}[];titles:{id:string;title:string}[];
@@ -17,6 +18,7 @@
   scene:{id:string;title:string;text:string}|null;versions:{id:string;note:string;at:number;lost:number}[];earlier:{id:string;text:string;lost:{paragraph:number;text:string}[]}|null};
  const novel=$page.params.novelId!,path='/novels/'+novel;
  const jobs=[['check','Check a fact','Such as: how old is she in each scene?'],['carry','Carry a decision','Such as: she is 41, not 38.'],['clash','Find contradictions',''],['loose','Loose ends','Anything to look for? You can leave this empty'],['voice','Rewrite many scenes','Describe the new voice'],['back','Bring back lines','']] as const;
+ let planner:Planner|undefined,planning=false,reading='';
  let state:State|undefined,job:typeof jobs[number][0]='check',said='',busy='',problem='',status='',chosen:string[]=[],scene='',version='',lines:number[]=[],restored='',calm=false,dead=false,timer:ReturnType<typeof setTimeout>|undefined;
  $: working=!!state?.working;
  $: head=state?.head||null;
@@ -50,9 +52,11 @@
  const act=(body:object,done='')=>run('One moment…',async()=>{const r=await api(path+'/stack','POST',body);if(r.batch)restored=r.batch;status=done});
  /** Work can fail before the page has first asked how it is going, so its error is looked for here too. */
  const failedAtOnce=()=>{if(!problem&&state&&!state.working&&state.error)problem=state.error};
- async function send(){
+ async function send(here=false){
   const text=said.trim();
-  if(working||job==='back'||picking&&!chosen.length||!text&&job!=='clash'&&job!=='loose')return;
+  if(working||busy||planning||job==='back'||picking&&!chosen.length||!text&&job!=='clash'&&job!=='loose')return;
+  // Choosing one of the other jobs says plainly what is wanted, so only the first one is read by the planner.
+  if(job==='check'&&!here&&planner)try{if((await planner.ask(text)).do!=='here'){if(said.trim()===text)said='';problem=status='';await load();failedAtOnce();return}}catch(e){problem=(e as Error).message;return}
   await run('One moment…',async()=>{await api(path+'/stack','POST',{action:job,...(job==='clash'?{}:{text}),...(picking?{scenes:state!.scenes.map(s=>s.id).filter(s=>chosen.includes(s))}:{})});said=''});
   failedAtOnce();
  }
@@ -110,11 +114,12 @@
   </section>
  {:else if state?.reply&&!working}<p class="reply">{state.reply}</p>{/if}
  {#if working&&state?.scenes.length}<div class="deck" aria-hidden="true">{#each state.scenes.slice(0,5) as s,i}<span style="--i:{i}">{s.title}</span>{/each}</div>{/if}
- <form on:submit|preventDefault={send}>
-  <p role="status">{state?.working?.status||busy||status||(state&&!state.ready?'Add an AI provider in Settings to use this.':job==='clash'?'This checks your saved scenes against your cards and the scenes before.':job==='check'||job==='carry'||job==='loose'?'This reads every scene and card with the lighter AI.':job==='voice'?'One sample scene comes first. The rest wait for your yes.':'')}</p>
+ <form on:submit|preventDefault={()=>send()}>
+  <Planner bind:this={planner} bind:working={planning} bind:note={reading} {novel} at="stack" busy={!!busy||working} on:change={retry} on:here={e=>{said=e.detail;void send(true)}}/>
+  <p role="status">{state?.working?.status||busy||reading||status||(state&&!state.ready?'Add an AI provider in Settings to use this.':job==='clash'?'This checks your saved scenes against your cards and the scenes before.':job==='check'||job==='carry'||job==='loose'?'This reads every scene and card with the lighter AI.':job==='voice'?'One sample scene comes first. The rest wait for your yes.':'')}</p>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   {#if job!=='back'&&job!=='clash'}<textarea rows="1" bind:value={said} aria-label={jobs.find(j=>j[0]===job)?.[1]} placeholder={hint} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>{/if}
-  {#if working}<button type="button" on:click={()=>act({action:'stop'})}>Stop</button>{:else if job!=='back'}<button class="go" disabled={!said.trim()&&job!=='clash'&&job!=='loose'||!!busy||!state?.ready||!state?.scenes.length||picking&&!chosen.length}>{job==='check'||job==='clash'?'Check':job==='loose'?'Find them':job==='carry'?'Carry it':'Try one'}</button>{/if}
+  {#if working}<button type="button" on:click={()=>act({action:'stop'})}>Stop</button>{:else if job!=='back'}<button class="go" disabled={!said.trim()&&job!=='clash'&&job!=='loose'||!!busy||planning||!state?.ready||job!=='check'&&!state?.scenes.length||picking&&!chosen.length}>{job==='check'||job==='clash'?'Check':job==='loose'?'Find them':job==='carry'?'Carry it':'Try one'}</button>{/if}
  </form>
 </main>
 

@@ -18,7 +18,7 @@ import {changedLines,paragraphs,type DeskChange,type Fork,type Strike} from '../
 const id=z.string().min(1).max(200);
 const action=z.discriminatedUnion('action',[
  z.object({action:z.literal('write'),scene:id,text:z.string().trim().max(20000).default(''),cards:z.array(id).max(20).default([])}),
- z.object({action:z.literal('say'),scene:id,text:z.string().trim().min(1).max(20000),cards:z.array(id).max(20).default([])}),
+ z.object({action:z.literal('say'),/** Set when the planner has read the message already. */kind:z.enum(['chat','change','update','fresh']).optional(),scene:id,text:z.string().trim().min(1).max(20000),cards:z.array(id).max(20).default([])}),
  z.object({action:z.literal('update'),scene:id,cards:z.array(id).max(20).default([])}),
  z.object({action:z.literal('version'),scene:id,id}),
  z.object({action:z.literal('again'),turn:id}),
@@ -161,7 +161,7 @@ async function act(novel:string,op:z.infer<typeof action>,url:URL,dispatch:Dispa
    sceneOf(novel,op.scene);free(op.scene);
    const base=pageNow(op.scene).text,contextCardIds=op.cards.filter(c=>c!==op.scene);
    if(!base.trim())throw new CoreError(409,'Nothing is written here yet. Press Write first.');
-   const said=op.action==='say'?op.text:'Update the scene from our chat.',kind=op.action==='say'?await whatFor(helper(),novel,op.scene,said,signal):'update';
+   const said=op.action==='say'?op.text:'Update the scene from our chat.',kind=op.action==='say'?op.kind||await whatFor(helper(),novel,op.scene,said,signal):'update';
    // Each kind is counted and priced as its own tool.
    const go=()=>kind==='chat'?start(op.scene,{flow:'desk_talk',text:said,contextCardIds})
     :start(op.scene,{text:said,contextCardIds},kind==='fresh'?{...blank(),fresh:true}:{...blank(),revise:{base,...(kind==='update'?{all:true}:{})}});

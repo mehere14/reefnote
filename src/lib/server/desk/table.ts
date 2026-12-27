@@ -13,7 +13,8 @@ type Job={turn:string;said:string;status:string;abort:AbortController};
 export type Kit={novel:string;turn:string;c:Config;provider:Provider;signal:AbortSignal;status:(message:string)=>void};
 
 /** What the night table and the board share: slips that cannot change the book, and one piece of work at a time. */
-export function tableAt(place:string){
+/** With `quiet`, the work keeps no chat of its own, because it is done for another place. */
+export function tableAt(place:string,quiet=false){
 const jobs=new Map<string,Job>();
 
 const slipRows=(novel:string,where:string,...args:unknown[])=>(db.prepare(`SELECT id,status,payload,created_at FROM suggestions WHERE novel_id=? AND scope='${place}' AND fingerprint LIKE 'slip:%' AND ${where} ORDER BY created_at,rowid`).all(novel,...args) as any[])
@@ -43,9 +44,9 @@ function begin(novel:string,said:string,work:(kit:Kit)=>Promise<unknown>){
  if(jobs.has(novel))throw new CoreError(409,'It is still working on the last thing you asked.');
  const c=getConfig();
  if(!c)throw new CoreError(400,'Add an AI provider in Settings first.');
- const chat=activeChat(novel,place)||newChat(novel,place),turn=ulid(),abort=new AbortController();
+ const chat=quiet?null:activeChat(novel,place)||newChat(novel,place),turn=ulid(),abort=new AbortController();
  // Its own status keeps the sweep for lost streams away from this turn.
- db.prepare(`INSERT INTO turns(id,novel_id,scope,flow,status,model_write,model_struct,created_at,chat_id) VALUES(?,?,?,'desk_${place}','table',?,?,?,?)`).run(turn,novel,place,c.modelWrite,c.modelStruct,Date.now(),chat.id);
+ db.prepare(`INSERT INTO turns(id,novel_id,scope,flow,status,model_write,model_struct,created_at,chat_id) VALUES(?,?,?,'desk_${place}','table',?,?,?,?)`).run(turn,novel,place,c.modelWrite,c.modelStruct,Date.now(),chat?.id??null);
  const job:Job={turn,said,status:'Reading what you said',abort};
  jobs.set(novel,job);
  const end=db.prepare('UPDATE turns SET status=?,error=?,finished_at=? WHERE id=?');

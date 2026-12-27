@@ -13,6 +13,7 @@
  import DeskNav from '$lib/components/DeskNav.svelte';
  import {places} from '$lib/places';
  import {keepUnsent,unsent} from '$lib/unsent';
+ import Planner from '$lib/components/Planner.svelte';
  import {keepSplit,splitView,splitWidth,type SplitView} from '$lib/split';
  import SplitViews from '$lib/components/SplitViews.svelte';
  import SplitDivider from '$lib/components/SplitDivider.svelte';
@@ -26,6 +27,7 @@
   turn?:{id:string;status:string;error:string|null}|null;draft?:Draft|null;changes?:DeskChange[];read?:DeskCard[];versions?:Version[];talking?:string|null;chat?:{messages:number;notes:string;said:Said[];open:boolean}};
 
  const novel=$page.params.novelId!,path='/novels/'+novel+'/desk',shown=5;
+ let planner:Planner|undefined,planning=false,planNote='';
  let state:State|undefined,problem='',status='',busy='',said='',writing=false,text='',base='';
  let read:DeskCard[]=[],arrived=0,mood:Mood='calm',log:string[]=[];
  let brought:{id:string;type:string;title:string;line:string}[]=[];
@@ -202,17 +204,28 @@
   else if(pencil)status='Done. Keep the scene if you like it, or ask for it another way.';else describe();
  }
  /** While it writes, words are a note or an answer. Once a scene is written, the server works out whether they are talk or a request. */
- async function send(update=false,passage=''){
-  if(!scene||busy||talking)return;
+ /** Anything typed while it was reading stays in the box. */
+ const sentNow=(words:string)=>{if(said.trim()===words)said=''};
+ async function send(update=false,passage='',here=false){
+  if(!scene||busy||talking||planning)return;
   const words=(passage?why:said).trim(),cards=brought.map(c=>c.id),target=scene.id;
   if(writing){if(words)await tellIt(words);return}
   if(written&&!words&&!update)return;
+  let meant:string|undefined;
+  // A choice of paragraph, or Update scene, says plainly what is wanted. Everything typed is read by the planner first.
+  if(words&&!passage&&!update&&!here&&planner)try{
+   if(written){mine=words;void tick().then(()=>bottom())}
+   const plan=await planner.ask(words);
+   if(plan.do!=='here'){mine='';sentNow(words);problem='';if(plan.do!=='go'&&scene?.id===target)await load(target);return}
+   meant=plan.kind;
+  }catch(e){mine='';problem=(e as Error).message;return}
+  if(scene?.id!==target)return;
   if(written&&!passage&&!update){mine=words;void tick().then(()=>bottom())}
   await run(update?'Getting ready…':written?'Reading what you said…':'Getting ready…',async()=>{
    let sent;
-   try{sent=await api(path,'POST',{action:update?'update':passage?'revise':written?'say':'write',scene:target,...(update?{}:{text:words}),cards,...(passage?{passage}:{})})}catch(e){mine='';throw e}
+   try{sent=await api(path,'POST',{action:update?'update':passage?'revise':written?'say':'write',scene:target,...(meant&&written?{kind:meant}:{}),...(update?{}:{text:words}),cards,...(passage?{passage}:{})})}catch(e){mine='';throw e}
    const {turnId,kind}=sent,change=!!passage||['change','update'].includes(kind);
-   if(!passage&&!update)said='';
+   if(!passage&&!update)sentNow(words);
    if(kind==='chat'){hear(turnId);return}
    follow=!change;
    why='';whyOpen=false;text=change?onPage:'';arrived=0;read=[];mood='calm';log=update?[]:words?['You asked: '+words]:[];
@@ -437,12 +450,13 @@
  </section>
 
  <form class="talk" on:submit|preventDefault={()=>send()}>
-  <div class="top"><p class="status" role="status">{busy||status}</p>{#if scene&&(!wide||view==='page')}<SplitViews {view} {wide} page="Scene" onChoose={choose}/>{/if}</div>
+  {#if scene}<Planner bind:this={planner} bind:working={planning} bind:note={planNote} {novel} at="desk" scene={scene.id} busy={!!busy||writing||!!talking} on:change={()=>{if(!writing&&!talking&&scene)void load(scene.id).catch(e=>{problem=e.message})}} on:scene={e=>open(e.detail)} on:words={e=>{said=e.detail}} on:here={e=>{said=e.detail;void send(false,'',true)}}/>{/if}
+  <div class="top"><p class="status" role="status">{busy||planNote||status}</p>{#if scene&&(!wide||view==='page')}<SplitViews {view} {wide} page="Scene" onChoose={choose}/>{/if}</div>
   {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   <textarea rows="1" aria-label="Talk to the Co-writer" placeholder={asking?'Or answer in your own words':writing?wide?'Add a note. It is used from the next beat':'Add a note':written?wide?'Ask, change something, or say “write it fresh”':'Ask, change, or “write it fresh”':wide?'Say how you want this scene, or just press Write':'How should it go?'} bind:value={said} disabled={!scene||editing!==null} on:keydown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();void send()}}}></textarea>
   <div class="acts">{#if writing}<button type="button" disabled={!!busy} on:click={halt}>Pause</button>{#if said.trim()}<button class="go" disabled={!!busy}>{asking?'Answer':'Add note'}</button>{/if}
   {:else if talking}<button type="button" disabled={!!busy} on:click={halt}>Stop</button>
-  {:else}{#if written&&state?.chat?.open}<button type="button" disabled={!!busy||!state?.ready||editing!==null} on:click={()=>send(true)}>Update scene</button>{/if}<button class="go" disabled={!scene||!!busy||!state?.ready||editing!==null||written&&!said.trim()}>{written?'Send':'Write'}</button>{/if}</div>
+  {:else}{#if written&&state?.chat?.open}<button type="button" disabled={!!busy||!state?.ready||editing!==null} on:click={()=>send(true)}>Update scene</button>{/if}<button class="go" disabled={!scene||!!busy||planning||!state?.ready||editing!==null||written&&!said.trim()}>{written?'Send':'Write'}</button>{/if}</div>
  </form>
  <svg class="threads" aria-hidden="true">{#each threads as t (t.id)}<path d={t.d} pathLength="1"/>{/each}</svg>
 </main>
@@ -506,6 +520,7 @@
  /* A short chat sits next to the message box, where the next words go. */
  .thread>:global(:first-child){margin-top:auto}.empty{margin:auto 0 0;font:17px/1.55 var(--serif);color:var(--desk-dim)}
  .said{max-width:min(720px,88%);font:17px/1.55 var(--serif);overflow-wrap:break-word}.said p{margin:0;white-space:pre-line}
+ .said :global(a){color:var(--desk-gold)}
  .said.you{align-self:flex-end;background:var(--desk-fill);border:1px solid var(--desk-line);border-radius:var(--radius);padding:8px 14px}
  .said.scene{font:15px/1.5 var(--ui);color:var(--desk-dim)}.said ul{margin:4px 0 0;padding-left:20px;color:var(--desk-text)}.said small{display:block;margin-top:4px;font:14px var(--ui);color:var(--desk-dim)}
  .versions ul{list-style:none;margin:0;padding:0}.versions li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}.versions li span{color:var(--ink);min-width:0;overflow-wrap:anywhere}.versions small{display:block;color:var(--dim)}

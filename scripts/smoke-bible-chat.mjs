@@ -9,7 +9,7 @@ const asked=[];
 const model=createServer(async(req,res)=>{
  let body='';for await(const part of req)body+=part;
  const {messages=[]}=JSON.parse(body||'{}'),system=messages[0]?.content||'',prompt=messages.map(m=>m.content).join('\n');asked.push(prompt);
- const text=system.includes('Decide what the message is for')?JSON.stringify({kind:'chat',sure:true}):system.includes('talking with the novelist about one scene')?'She would wait, I think.':'From Story bible: the lamp is the reason.';
+ const text=system.includes('You plan for a novelist')?'{}':system.includes('Decide what the message is for')?JSON.stringify({kind:'chat',sure:true}):system.includes('talking with the novelist about one scene')?'She would wait, I think.':'From Story bible: the lamp is the reason.';
  res.writeHead(200,{'content-type':'text/event-stream'});
  res.end('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\ndata: '+JSON.stringify({choices:[{delta:{},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
 });

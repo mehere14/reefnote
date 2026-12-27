@@ -17,7 +17,7 @@ export const board='board';
 const {jobs,slipRows,slip,lay,mark,change,say,begin,strong,light,progress}=tableAt(board);
 const id=z.string().min(1).max(200);
 const action=z.discriminatedUnion('action',[
- z.object({action:z.literal('ask'),text:z.string().trim().min(1).max(20000,'That is too long to read in one go. Send it in parts of up to 20,000 characters.')}),
+ z.object({action:z.literal('ask'),/** Set when the planner has read the message already. */kind:z.enum(['beats','review','plot']).optional(),text:z.string().trim().min(1).max(20000,'That is too long to read in one go. Send it in parts of up to 20,000 characters.')}),
  z.object({action:z.enum(['beats','review','plot','stop'])}),
  z.object({action:z.literal('move'),id,lane:id.nullable(),chapter:z.string().max(400),scene:id.optional()}),
  z.object({action:z.literal('keep'),ids:z.array(id).min(1).max(100)}),
@@ -251,8 +251,8 @@ function act(novel:string,op:z.infer<typeof action>){
  switch(op.action){
   case 'ask':{
    const result=begin(novel,op.text,async kit=>{
-    kit.status('Reading what you said');
-    const {kind}=await light(kit,z.object({kind:z.enum(['beats','review','plot']).catch('beats')}),routePrompt,op.text,200).catch(error=>{if(kit.signal.aborted)throw error;return {kind:'beats' as const}});
+    if(!op.kind)kit.status('Reading what you said');
+    const {kind}=op.kind?{kind:op.kind}:await light(kit,z.object({kind:z.enum(['beats','review','plot']).catch('beats')}),routePrompt,op.text,200).catch(error=>{if(kit.signal.aborted)throw error;return {kind:'beats' as const}});
     return use('board.'+kind,()=>kind==='review'?review(kit):kind==='plot'?pull(kit):suggest(kit,op.text));
    });
    say(novel,'user',op.text);
