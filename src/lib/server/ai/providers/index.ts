@@ -8,7 +8,7 @@ import {estimateGeminiCost, type GeminiUsage} from './gemini-cost';
 type RequestUsage = {input: number | null; output: number | null; gemini?: GeminiUsage; modelVersion?: string; finishReason?: string};
 export type Config={provider:string;apiKey?:string;baseUrl?:string;modelWrite:string;modelStruct:string;styleBudget?:number;budget?:number;temps?:{write?:number;struct?:number};contextWindow?:number;inlineOptions?:number;inlineBreak?:boolean;inlineModel?:'main'|'struct'};
 export type ImageInput={name:string;mime:string;data:string};
-export type Options={model:string;system:string;messages:Array<{role:string;content:string;images?:ImageInput[]}>;maxTokens:number;temperature:number;thinkingLevel?:'MEDIUM';requireCompleteDraft?:boolean;signal?:AbortSignal};
+export type Options={model:string;system:string;messages:Array<{role:string;content:string;images?:ImageInput[]}>;maxTokens:number;temperature:number;thinkingLevel?:'MEDIUM';/** A small choice the writer is waiting on, so it should not be thought over for long. */quick?:boolean;requireCompleteDraft?:boolean;signal?:AbortSignal};
 export interface Provider{listModels():Promise<Array<{id:string;contextWindow?:number}>>;stream(opts:Options):AsyncIterable<string>;structured<T>(opts:{model:string;system:string;prompt:string;schema:ZodType<T>;maxTokens:number;signal?:AbortSignal}):Promise<T>;test(model:string):Promise<{ok:boolean;msg:string}>;}
 export function draftOutput(c:Config,defaultLimit=8192){
  const neon=c.provider==='google'&&isNeon(c.modelWrite);
@@ -52,9 +52,14 @@ export function createProvider(config:Config):Provider{
   if(kind==='anthropic'){path='/messages';body={model:o.model,system:o.system,messages:o.messages.map(m=>({role:m.role,content:m.images?.length?[...m.images.map(i=>({type:'image',source:{type:'base64',media_type:i.mime,data:i.data}})),{type:'text',text:m.content}]:m.content})),max_tokens:o.maxTokens,temperature:Math.min(1,o.temperature),stream:true};}
   if(kind==='google'){path=`/models/${encodeURIComponent(o.model.replace(/^models\//,''))}:streamGenerateContent?alt=sse`;body={systemInstruction:{parts:[{text:o.system}]},contents:o.messages.map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content},...(m.images||[]).map(i=>({inline_data:{mime_type:i.mime,data:i.data}}))]})),generationConfig:{maxOutputTokens:o.maxTokens+(o.thinkingLevel?0:thinkingRoom(o.model)),temperature:o.temperature}};
    if(o.thinkingLevel)body.generationConfig.thinkingConfig={thinkingLevel:o.thinkingLevel};
+   else if(o.quick)body.generationConfig.thinkingConfig={thinkingLevel:'LOW'};
   }
   if(!['anthropic','google'].includes(kind))body.stream_options={include_usage:true};
-  const r=await request(path,body,o.signal);
+  // Older models do not know the setting, and refuse the whole request because of it.
+  const r=await request(path,body,o.signal).catch(error=>{
+   if(!o.quick||!body.generationConfig?.thinkingConfig||!String(error?.message).startsWith('400:'))throw error;
+   delete body.generationConfig.thinkingConfig;return request(path,body,o.signal);
+  });
   if(!r.body)throw new Error('Provider returned no response body');
   const reader=r.body.getReader(),decoder=new TextDecoder();
   let pending='',hasText=false;

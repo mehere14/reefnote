@@ -51,7 +51,7 @@ export function direction(steer:Steer){
  return (steer.fresh?'\n\nThe writer wants a brand new version of this scene. Write it from the scene plan and from what they decided in the conversation. Choose a different way in, different images and different lines. Do not echo an earlier version, and do not mention that there was one.':'')+(chosen.length?'\n\nThe writer has decided:\n'+chosen.join('\n'):'')+(notes.length?'\n\nNotes the writer gave while you were writing. Follow them from here on, and never mention them in the prose:\n'+notes.join('\n'):'');
 }
 
-export async function ask<T>(schema:z.ZodType<T,z.ZodTypeDef,unknown>,provider:Provider,model:string,system:string,content:string,output:number|{maxTokens:number},signal:AbortSignal,temperature=.1){
+export async function ask<T>(schema:z.ZodType<T,z.ZodTypeDef,unknown>,provider:Provider,model:string,system:string,content:string,output:number|{maxTokens:number;quick?:boolean},signal:AbortSignal,temperature=.1){
  let raw='';
  for await(const delta of provider.stream({model,system,messages:[{role:'user',content}],...(typeof output==='number'?{maxTokens:output}:output),temperature,requireCompleteDraft:true,signal}))raw+=delta;
  return schema.parse(jsonReply(raw));

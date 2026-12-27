@@ -173,3 +173,16 @@ it('refuses a change to words that moved, and an Undo after the writer edited',a
  expect((await b.act({action:'edit-undo',id:trip.slip.id})).status).toBe(409);expect(card(b.smoor.id).body).toBe('Mine.');
  change({do:'reword',card:'Smooring',old:'not there',text:'x'});await b.ask('night','y');expect((await b.settled()).error).toContain('exact words');
 });
+it('asks for little thinking on a quick choice, and does without where a model refuses that',async()=>{
+ const {createProvider}=await import('../src/lib/server/ai/providers');
+ const real=globalThis.fetch,sent:any[]=[];
+ try{
+  globalThis.fetch=async(_url,init)=>{
+   const body=JSON.parse(String(init?.body));sent.push(body.generationConfig.thinkingConfig);
+   return body.generationConfig.thinkingConfig?new Response('unknown field',{status:400}):new Response('data: '+JSON.stringify({candidates:[{content:{parts:[{text:'ok'}]},finishReason:'STOP'}]})+'\n');
+  };
+  const provider=createProvider({provider:'google',modelWrite:'old',modelStruct:'old'} as any);let text='';
+  for await(const d of provider.stream({model:'old',system:'',messages:[{role:'user',content:'x'}],maxTokens:10,temperature:0,quick:true}))text+=d;
+  expect(text).toBe('ok');expect(sent).toEqual([{thinkingLevel:'LOW'},undefined]);
+ }finally{globalThis.fetch=real}
+});
