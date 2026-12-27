@@ -26,7 +26,7 @@ const action=z.discriminatedUnion('action',[
  z.object({action:z.literal('swap'),id,index:z.number().int().min(0),off:z.boolean()}),
  z.object({action:z.enum(['keep','undo']),batch:id}),
  z.object({action:z.literal('back'),scene:id,version:id,lines:z.array(z.number().int().min(0)).min(1).max(2000)}),
- z.object({action:z.literal('clash'),scenes:z.array(id).min(1).max(60,'Choose up to 60 scenes at a time.')}),
+ z.object({action:z.literal('clash'),scenes:z.array(id).min(1).max(60,'Choose up to 60 scenes at a time.'),/** Things not in the book yet, which the scenes are checked against too. */considering:z.array(z.string().trim().min(1).max(20000)).max(20).default([])}),
  z.object({action:z.literal('loose'),text:z.string().trim().max(4000).default('')}),
  z.object({action:z.literal('pin'),id,end:z.number().int().min(0),idea:z.number().int().min(0)}),
  z.object({action:z.literal('stop')}),
@@ -80,12 +80,12 @@ function pilesOf(pieces:Piece[]){
  return piles;
 }
 /** One scene at a time, against the cards and what comes before it. A clash counts only when both lines are really in the book. */
-async function contradictions(kit:Kit,wanted:string[]){
- const all=scenes(kit.novel),chosen=all.filter(s=>wanted.includes(s.id)),book=[...cards(kit.novel),...all],found:FoundLine[]=[],swaps=new Map<string,Swap[]>();
+async function contradictions(kit:Kit,wanted:string[],considering:string[]=[]){
+ const all=scenes(kit.novel),chosen=all.filter(s=>wanted.includes(s.id)),fresh=considering.length?[{id:'',title:'What you are deciding',type:'idea',text:considering.join('\n')}]:[],book=[...cards(kit.novel),...all,...fresh],found:FoundLine[]=[],swaps=new Map<string,Swap[]>();
  for(const [i,s] of chosen.entries()){
   kit.status('Checking “'+s.title+'”'+(chosen.length>1?', '+(i+1)+' of '+chosen.length:''));
   const before=all.slice(Math.max(0,all.findIndex(x=>x.id===s.id)-6),all.findIndex(x=>x.id===s.id));
-  const reply=await strong(kit,clashReply,craft('check')+clashPrompt,assemble(kit.novel,s.id,'check','Check this scene.',kit.c,1,true,false,[],undefined,stack).text+everyCard(kit.novel)+'\n\nThe scenes just before it:\n'+JSON.stringify(before.map(b=>({title:b.title,text:b.text.slice(-12000)})))+'\n\nThe scene to check, “'+s.title+'”:\n'+s.text);
+  const reply=await strong(kit,clashReply,craft('check')+clashPrompt,assemble(kit.novel,s.id,'check','Check this scene.',kit.c,1,true,false,[],undefined,stack).text+everyCard(kit.novel)+'\n\nThe scenes just before it:\n'+JSON.stringify(before.map(b=>({title:b.title,text:b.text.slice(-12000)})))+'\n\nThe scene to check, “'+s.title+'”:\n'+s.text+(fresh.length?'\n\nThe novelist is deciding these now. They are not in the book yet. Check the scene against them too, and copy "source" from here when the scene does not fit them. The first is their own question, which may state nothing:\n'+fresh[0].text:''));
   for(const x of reply.issues){
    const quote=exactly(s.text,x.quote),other=quote&&book.find(p=>quoted(p.text,x.source)&&!(p.id===s.id&&(x.source.includes(quote)||quote.includes(x.source))));
    if(!quote||!other||found.some(f=>f.card===s.id&&f.quote===quote))continue;
@@ -94,7 +94,7 @@ async function contradictions(kit:Kit,wanted:string[]){
   }
  }
  const title=chosen.length===1?'“'+chosen[0].title+'”':chosen.length+' scenes';
- if(!found.length)return say(kit.novel,'assistant','I checked '+title+' against your cards and the scenes before, and found no contradiction.');
+ if(!found.length)return say(kit.novel,'assistant','I checked '+title+' against your cards'+(fresh.length?', what you are deciding':'')+' and the scenes before, and found no contradiction.');
  clear(kit.novel);
  const batch=ulid(),answer=found.length===1?'One line does not fit with the rest of the book.':found.length+' lines do not fit with the rest of the book.';
  lay(kit,[{kind:'found',title,body:answer,found,contradictions:true,batch},...changesFor(kit.novel,found,swaps,batch)]);
@@ -263,7 +263,7 @@ function act(novel:string,op:z.infer<typeof action>){
   case 'clash':{
    const known=new Set(scenes(novel).map(s=>s.id)),chosen=op.scenes.filter(s=>known.has(s));
    if(!chosen.length)throw new CoreError(400,'Choose a written scene. Pencil is checked once you keep it.');
-   return begin(novel,'',kit=>contradictions(kit,chosen));
+   return begin(novel,'',kit=>contradictions(kit,chosen,op.considering));
   }
   case 'loose':return begin(novel,op.text,kit=>loose(kit,op.text));
   case 'pin':return db.transaction(()=>{

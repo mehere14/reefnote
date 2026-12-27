@@ -102,6 +102,13 @@ it('stays put when the other tab is busy, and leaves nothing behind there',async
  expect(r.status).toBe(409);expect(r.body.error).toContain('Brainstorm is still working');expect(b.messages('night')).toHaveLength(before);
  release();await b.quiet('night');
 });
+it('checks the scenes against what was only just decided',async()=>{
+ const b=await book();
+ plan([step('stack.clash',{ask:'Does that break anything?'})],{brief:{topic:'',decided:['Orla cannot count.'],open:[],cards:[]}});
+ answers['Find what this scene contradicts']=()=>({answer:'One.',issues:[{quote:'Orla smoored the fire and counted the lamps on Wick Street.',source:'Orla cannot count.',conflicts:'She counts.',replace:''}]});
+ expect((await b.ask('night','does that break anything?')).body.at).toBe('stack');await b.quiet('stack');
+ expect((await json('GET',b.root+'/stack')).body.head.found[0].against).toMatchObject({title:'What you are deciding',quote:'Orla cannot count.'});
+});
 it('does several things one at a time, and takes a change back to its scene in pencil',async()=>{
  const b=await book();plan([step('any.cards',{ask:'Add green glow to Smooring.'}),step('desk.revise',{ask:'Make the fire green.',scene:1})]);
  answers[changer]=()=>({changes:[{do:'add',card:'Smooring',text:'Smoored fires glow green.',quote:'green'}]});

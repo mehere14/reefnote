@@ -57,6 +57,7 @@ ${Object.entries(toolbox).map(([id,what])=>'"'+id+'": '+what).join('\n')}
 "steps": nearly always one. Use more, up to four, only when the message plainly asks for separate things, in the order they should happen.
 Choose a tool of the tab they are in whenever it does what they ask. Choose another tab only when the work belongs there. In Write, everything about the open scene stays in Write, and when that scene is not written yet, what they say about how it should go is "desk.write". In Brainstorm, wondering stays in Brainstorm. A question their book can already answer is "any.find". Telling you to put something settled on a card is "any.cards".
 "ask": their request in full, so that it makes sense on its own in another tab. Keep their words, and put in what "it", "that" or "the first one" stands for, from what was said and what is on screen. Never add a wish they did not state.
+Numbers are only for "scene" and "scenes". Everywhere else, call a scene by its title.
 "scene": the number of the one scene it is about, or null. The open scene is the one they mean unless they say otherwise. "scenes": numbers, only for tools that take several. "cards": exact titles of the cards it is about. "words": for "any.find", up to four single words or names to search the book for, with each word's shortest form.
 "sure": false when the message could fairly be read as meant for the tab they are in, or when you are guessing.
 "why": when you choose another tab, one short plain sentence to the novelist saying why the work belongs there. Otherwise empty.
@@ -155,14 +156,14 @@ const deskKinds:Record<string,'change'|'update'|'fresh'>={'desk.revise':'change'
 /** Talk cannot change a scene, so anything it is not sure of is talk. */
 const deskKind=(tool:string,sure:boolean)=>sure&&deskKinds[tool]||'chat';
 /** Hands a step to the tab whose tool it is. The tab does what it does when the writer asks it there. */
-async function run(novel:string,step:Step,to:Where,scenes:ReturnType<typeof sceneRows>,ways:Ways){
+async function run(novel:string,step:Step,to:Where,scenes:ReturnType<typeof sceneRows>,ways:Ways,decided:string[]=[]){
  const kind=step.tool.split('.')[1],text=step.ask;
  try{
   if(to.place==='night')nightAction(novel,{action:'think',text:text.slice(0,8000),kind,card:step.cards[0]});
   else if(to.place==='board')boardAction(novel,{action:'ask',text,kind});
   else if(to.place==='stack'){
    const saved=scenes.filter(s=>s.saved).map(s=>s.id),wanted=[...step.scenes,step.scene].filter(s=>saved.includes(s));
-   if(kind==='clash')stackAction(novel,{action:'clash',scenes:wanted.length?[...new Set(wanted)]:saved});
+   if(kind==='clash')stackAction(novel,{action:'clash',scenes:(wanted.length?[...new Set(wanted)]:saved).slice(0,60),considering:[text,...decided]});
    else if(kind==='voice')stackAction(novel,{action:'voice',text,scenes:wanted.length?[...new Set(wanted)]:saved});
    else stackAction(novel,{action:kind,text});
   }else if(kind==='setup')setupAction(novel,{action:'plan',scene:to.scene,text:text.slice(0,4000)});
@@ -182,7 +183,7 @@ const going=(novel:string,to:Where,said?:string):Planned=>({do:'go',url:url(nove
 /** Goes to another tab with the brief, and starts the work there. If it cannot start, nothing has moved. */
 async function move(novel:string,from:Where,to:Where,step:Step,data:Pick<Data,'said'|'why'|'brief'|'next'>,ways:Ways){
  const note=data.brief?tell(novel,to,'assistant',briefText(novel,from,data.brief)):'';
- try{await run(novel,step,to,sceneRows(novel),ways)}
+ try{await run(novel,step,to,sceneRows(novel),ways,data.brief?.decided)}
  catch(error){if(note)db.prepare('DELETE FROM messages WHERE id=?').run(note);throw error}
  shut(novel,from);
  show(novel,to,'moved',{...data,from,to,step,note,ran:true});
@@ -234,7 +235,7 @@ async function act(novel:string,op:z.infer<typeof action>,ways:Ways):Promise<unk
     shut(novel,at);
     if(next.length)show(novel,at,'more',{...data,from:at,to,step});
     if(at.place==='desk'&&step.tool!=='desk.setup')return {do:'here',kind:deskKind(step.tool,wanted.sure)};
-    await run(novel,step,to,scenes,ways);
+    await run(novel,step,to,scenes,ways,wanted.brief.decided);
     return {do:'done'};
    }
    if(!wanted.sure){
@@ -253,7 +254,7 @@ async function act(novel:string,op:z.infer<typeof action>,ways:Ways):Promise<unk
    if(placeOf(step.tool)==='any')return inPlace(novel,at,step,data);
    const scenes=sceneRows(novel),to=target(step,at.place==='desk'?at:t.data.from,scenes);
    if(to.place!==at.place||to.scene!==at.scene)return move(novel,at,to,step,data,ways);
-   await run(novel,step,to,scenes,ways);show(novel,at,'more',{...data,from:at,to,step});
+   await run(novel,step,to,scenes,ways,data.brief?.decided);show(novel,at,'more',{...data,from:at,to,step});
    return {do:'done'};
   }
   case 'back':{
@@ -270,7 +271,7 @@ async function act(novel:string,op:z.infer<typeof action>,ways:Ways):Promise<unk
    const data={...t.data,brief};save(t.id,data);
    if(t.data.note)db.prepare('UPDATE messages SET text=? WHERE id=?').run(briefText(novel,t.data.from,brief),t.data.note);
    if(!op.again||!t.data.step)return {ok:true};
-   await run(novel,t.data.step,t.data.to,sceneRows(novel),ways);
+   await run(novel,t.data.step,t.data.to,sceneRows(novel),ways,brief.decided);
    return {do:'done'};
   }
   case 'drop':slip(novel,op.id);mark(op.id,'aside');// What they asked for after it is still waiting.
